@@ -124,10 +124,13 @@ class LidarScot:
             log.info("lidarscot %s: no georeferencing", key)
             c = None
         with self._lock:
+            first = self.stats["files"] == 0
             self._cogs[key] = c
             self.stats["files"] += 1
             while len(self._cogs) > COGS:
                 self._cogs.popitem(last=False)
+        if first and c is not None:
+            log.info("lidarscot: first file %s (%s, %s m)", key, entry[2], entry[3])
         return c
 
     def _candidates(self, product, e0, e1, n0, n1):

@@ -76,6 +76,9 @@ print(ls.sample(56.18, -3.93))       # e.g. (177.2 m, True) from phase 4
 
 ## Limits / next
 
+- Coverage is patchy, as the publishers' programme is: check the index for a place. `56.18, -3.93`
+  (NN80SW) is covered by phase 4 (DTM and DSM), while `56.4, -4.8` is a gap in the current index there,
+  so Mapterhorn's heights remain. `LidarScot.covers`/`_candidates` decide before any request.
 - The DTM feeds the terrain and therefore road grading; the LAZ point clouds (bridge decks, exact road
   surfaces) are not read yet. A `roadz` source for Scottish decks would be the next step.
 - The Helmert datum shift is 2-5 m; OSTN15 would need a grid file.
