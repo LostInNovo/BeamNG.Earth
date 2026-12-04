@@ -892,17 +892,21 @@ def prefetch_near(cache_dir, versions, lat, lon, radius_m=2500.0):
 
 
 # --- pins and pruning ----------------------------------------------------------------------------------------------
+_PINS_LOCK = threading.Lock()       # pin() read-modify-writes one JSON file: the idle/fast area threads share it
+
+
 def pin(cache_dir, vk, rect):
     path = os.path.join(cache_dir, SUBDIR, PINS)
-    try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
-    except (OSError, ValueError):
-        doc = {}
-    rects = doc.setdefault(vk, [])
-    if list(rect) not in rects:
-        rects.append([int(v) for v in rect])
-        _write(path, json.dumps(doc).encode())
+    with _PINS_LOCK:                # (parallel dec steps: without it two writers' os.replace hit WinError 5)
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            doc = {}
+        rects = doc.setdefault(vk, [])
+        if list(rect) not in rects:
+            rects.append([int(v) for v in rect])
+            _write(path, json.dumps(doc).encode())
 
 
 _PIN_MEMO = {}
