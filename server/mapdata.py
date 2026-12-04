@@ -215,6 +215,14 @@ LIDAR_CANOPY = {
                    "(LidarBC); Meta and World Resources Institute (WRI)",
     "licence": "Open Government Licence - British Columbia; CC BY 4.0", "url": "https://lidar.gov.bc.ca",
 }
+SCOT_CANOPY = {
+    "id": "lidarscot-chm", "name": "Scottish Remote Sensing Portal LiDAR (canopy height = DSM - DTM), "
+                                  "Meta / WRI elsewhere",
+    "release": "lidarscot",
+    "attribution": "Canopy height: Scottish Remote Sensing Portal LiDAR (Open Government Licence v3; Crown copyright "
+                   "Scottish Government; Orkney Islands Council; SEPA); Meta and World Resources Institute (WRI)",
+    "licence": "Open Government Licence v3; CC BY 4.0", "url": "https://remotesensingdata.gov.scot",
+}
 # Short overlay wordings per provenance id (credits.py can take them when the map data is shown)
 CREDIT_LINES = {
     "overture": overture.ATTRIBUTION,
@@ -525,7 +533,8 @@ class MapData:
         # the per-cell sources a road tile's props read without waiting (cells(keys, wait=False)): side_prefetch starts
         # their reads at the tile's build start, so they are mostly there when the props ask at its end
         self.side_sources = [self.picnic_osm]
-        self.rasters = maprasters.Rasters(self.raw_dir, self.fetcher, os.path.join(cache_dir, "dem", "lidarbc"))
+        self.rasters = maprasters.Rasters(self.raw_dir, self.fetcher, os.path.join(cache_dir, "dem", "lidarbc"),
+                                          os.path.join(cache_dir, "lidarscot"))
         import lod2roofs                # (Germany's measured roofs: shape and height of each building)
         self.lod2_roofs = lod2roofs.Source(cache_dir, self.fetcher) if lod2roofs.ON else None
         import bdtopo                   # (France's measured buildings: IGN BD TOPO, joined in cell(), BNE_BDTOPO)
@@ -1292,10 +1301,13 @@ class MapData:
         else:
             r = self.rasters.canopy(key, kind)
             r, bc_files = self.rasters.bc_canopy(key, r)
+            r, scot_files = self.rasters.scot_canopy(key, r)
             arrays = _layer_arrays(r)
             prov = dict(CANOPY, files=r.files) if r is not None else None
             if bc_files:
                 prov = dict(LIDAR_CANOPY, files=r.files, also=CANOPY["id"])
+            if scot_files:
+                prov = dict(SCOT_CANOPY, files=r.files, also=CANOPY["id"])
         arrays["provenance"] = np.array(json.dumps(prov, sort_keys=True))
         return arrays
 
