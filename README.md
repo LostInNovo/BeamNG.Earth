@@ -4,6 +4,10 @@ A 1:1 scale, streamed Earth for [BeamNG.drive](https://www.beamng.com/): drive a
 planet on real elevation data and satellite imagery, with distance-based level of detail and the
 real curvature of the Earth.
 
+> **Fork focus:** **Switzerland and Scotland** — the available Swiss (swisstopo) and Scottish
+> (LiDAR / DEM / OSM) data, and the fixes that make those regions pre-cache reliably. See
+> [FORK.md](FORK.md).
+
 Status: beta (see VERSION). Tested on BeamNG.drive 0.40.4 on Linux (Vulkan) and 0.40.3 on the Steam Deck. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for what is coming.
 

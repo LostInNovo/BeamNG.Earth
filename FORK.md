@@ -1,0 +1,36 @@
+# This fork
+
+This is a working fork of [TecnaGamer/BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth).
+
+Its focus is the **available data for Switzerland and Scotland**:
+
+- **Switzerland** — the Swiss sources BeamNG.Earth can use (swisstopo elevation / orthophoto
+  coverage where the app supports it).
+- **Scotland** — the Scottish sources that are actually reachable (OSM, Scottish LiDAR / DEM
+  coverage, and the regional elevation data), plus the fixes needed to pre-cache those areas.
+
+The `precache-fixes` branch holds the local fixes used for those regions:
+
+1. **CIP overflow** — accept the CDN's prebuilt CIP build while it awaits its rebuild
+   (upstream issue #1626).
+2. **DEM pre-download fallback** — use the live Mapterhorn endpoint for z16 DEM tiles instead
+   of raising `Unpinned` and retrying 240 times per tile (upstream issue #1627).
+3. **Parallel idle pre-cache** — `IDLE_THREADS` / `BNGE_PRECACHE_THREADS` (default 6) while
+   parked, one at a time while driving; larger HTTP idle pool.
+4. **`decisions/pins.json` lock** — the parallel `dec` steps no longer race `os.replace`.
+5. **`BNGE_PRECACHE_THREADS` cache-key exemption** — the scheduling setting does not cold-start
+   the block cache.
+
+These are local workarounds, not upstream releases. See `LOCAL-FIX.md` for the details and revert
+instructions, and the two upstream issues for the real fixes.
+
+## Working on this fork
+
+```bash
+git clone https://github.com/LostInNovo/BeamNG.Earth.git
+cd BeamNG.Earth
+git checkout precache-fixes
+```
+
+The upstream repository is `TecnaGamer/BeamNG.Earth` (keep it as `upstream`). The fixes are based on
+`v1.10.1-beta.dev.671`, the build they were tested with.
