@@ -1445,6 +1445,9 @@ class RoadZ:
         import roads
         if self.scot is None or self.md is None:
             raise _NoProduct
+        if not getattr(self, "_scot_logged", False):
+            log.info("roadz scot: first cell %s", key)
+            self._scot_logged = True
         feats = self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
         if feats is None or not len(feats):
             return Lines.build([], corrected=True)
