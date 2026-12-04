@@ -48,6 +48,9 @@ and `rangeread` keeps them on disk.
 - `server/dem.py`: `_scotland` blends the DTM into the near terrain (`z >= 15`), only where
   `LidarScot.covers` says the tile meets Scotland. It never loads the index outside Scotland.
 - `server/maprasters.py`: `scot_canopy` fills the canopy raster from DSM - DTM where both cover a cell.
+- `server/roadz.py`: the `scot` source builds `Lines` from the map's own ground parts at the DTM and its
+  bridge parts at the DSM (OS grid + road geometry, no point clouds); `grading._obs_measured` uses it for
+  Scottish cells, and `observed()` matches it along a route.
 - `server/netfetch.py`: the bucket is a range-read host (6 concurrent, optional, cached).
 - Credit ids: `dem:lidarscot`, `canopy:lidarscot` (`server/credits.py`); the full attributions are in
   `CREDITS.md` and `SOURCES.md`.
@@ -60,16 +63,19 @@ Switches:
 
 ## Road heights
 
-The DTM is blended into the near terrain (`dem._scotland`), and `grading` reads that terrain for road
-grades; `LidarScot.road_profile(lat, lon)` exposes the same DTM/DSM heights along a road centreline for a
-route or a probe. A live test over a covered phase-4 segment at 56.18, -3.93:
+`roadz`'s `scot` source turns the map's own road parts into `Lines`: ground parts at the DTM, bridge parts
+at the DSM. `grading._obs_measured` uses it for Scottish cells (the measured ground road heights); the
+built road heights therefore come from the LiDAR, and `observed()` matches the source along a route.
+A live test over a covered phase-4 segment at 56.18, -3.93:
 
 ```bash
-cd server && BNE_LIVE_LIDAR=1 python -m unittest tests.test_lidarscot_live -v
+cd server && BNE_LIVE_LIDAR=1 python -m unittest tests.test_roadz_scot_live -v
 ```
 
-gave DTM `177.23, 178.38, 179.46, 180.26, 180.61 m` and DSM alongside, i.e. the road surface on the
-LiDAR ground. The LAZ point clouds (exact road/bridge decks) are **not** read yet; see the roadmap issue.
+observed road heights `130.88, 136.34, 141.79, 146.27, 150.73, 154.97, 159.10, 164.04, 170.64, 177.23 m`
+along the 2 km line, i.e. the profile is on the DTM (the same run's `test_lidarscot_live` gives
+`177.23 .. 180.61 m` on its centreline). The LAZ point clouds (exact road/bridge decks) are **not** read
+yet; see the roadmap issue.
 
 ## Other free elevation sources (deferred)
 

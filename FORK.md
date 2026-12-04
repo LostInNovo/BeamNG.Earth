@@ -20,10 +20,10 @@ The `precache-fixes` branch holds the local fixes used for those regions:
 4. **`decisions/pins.json` lock** — the parallel `dec` steps no longer race `os.replace`.
 5. **`BNGE_PRECACHE_THREADS` cache-key exemption** — the scheduling setting does not cold-start
    the block cache.
-6. **Scottish LiDAR terrain and canopy** — the public-sector DTM/DSM from the Scottish Remote Sensing
-   Portal's `srsp-open-data` bucket, read by COG ranges and cached; index in
-   `server/lidarscot_index.json.gz`, reader in `server/lidarscot.py`, docs in
-   `docs/SCOTLAND_LIDAR.md`.
+6. **Scottish LiDAR terrain, canopy and road heights** — the public-sector DTM/DSM from the Scottish
+   Remote Sensing Portal's `srsp-open-data` bucket, read by COG ranges and cached; index in
+   `server/lidarscot_index.json.gz`, reader in `server/lidarscot.py`, a `roadz` `scot` source for the
+   map's ground/bridge lines, docs in `docs/SCOTLAND_LIDAR.md`.
 
 These are local workarounds, not upstream releases. See `LOCAL-FIX.md` for the details and revert
 instructions, and the two upstream issues for the real fixes.

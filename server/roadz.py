@@ -71,6 +71,7 @@ import dnp
 import hkdtm
 import hklidar
 import lidarz
+import lidarscot
 import mapcells
 import roadzhk
 import xproc
@@ -89,6 +90,8 @@ TLM_URL = os.environ.get("BNGE_ROADZ_TLM_URL", "").rstrip("/")     # (where the 
 TLM_DIR = os.environ.get("BNE_ROADZ_TLM_DIR", "")   # (or a folder of them: tools/build_swisstlm.py's --out)
 TLM_CELLS = "tlm1"          # the "tlm" source's cell folder and the tag of the plans made with it (tlm_tags): changed
                             # with a new cut of its cells (another release, other rules), so that old ones are not read
+SCOT_ON = os.environ.get("BNE_ROADZ_SCOT", "on") != "off"       # Scotland's DTM/DSM road lines (lidarscot.py)
+SCOT_BOUNDS = lidarscot.SCOTLAND
 # the "hk" source's cell folder (<source> above) and the tag of the plans made with it (hk_tags): changed with its
 # heights, so that cells and plans kept under the old one are not read (hk / hk1: a deck the median of 15 DSM reads
 # across it; hk2: the one surface deck_lidar finds in the DSM pixels round its line; hk3: the lines asked for to
@@ -172,7 +175,7 @@ LIDAR_GAPS_WAIT_S = float(os.environ.get("BNE_LIDAR_GAPS_WAIT", "8"))
 # (gap_answers). Hong Kong's read goes on where the lidar's stops (_read): its heights apply only once each sheet of the
 # cell is kept, 167 MB in 62 s for a dense one (a cold place planned in 647 s, 115 s with it off; 2026-11-10), and the
 # server's processes read each sheet once (hklidar)
-DEFERRED = ("lidar", "hk")
+DEFERRED = ("lidar", "hk", "scot")
 # once a cell's lidar has missed LIDAR_GAPS_WAIT_S in this process (a slow connection, a busy source), the next cells
 # wait this long at most: each call of a road tile's cells waited 8 s anew, 43 s of one cold Denver road tile's 132 s
 # (2026-11-05); those left to the rule are faults (built again with their lidar on a later visit)
@@ -344,6 +347,8 @@ def sources_at(lat, lon, lidar=None):
         out.insert(0, "tlm")    # (before "ign": its box reaches over Switzerland, where BD TOPO has nothing)
     if HK_ON and _in(HK_BOUNDS, lat, lon):
         out.append("hk")
+    if SCOT_ON and _in(SCOT_BOUNDS, lat, lon):
+        out.append("scot")      # Scotland's DTM/DSM road lines (lidarscot.py)
     if lidar and (any(_in(b, lat, lon) for b in US_BOUNDS) or (DE_ON and dedom.service_at(lat, lon) is not None)):
         out.append("lidar")     # (in Germany: a state's open surface model instead of a point cloud, dedom.py)
     return out
@@ -786,6 +791,8 @@ class RoadZ:
         self._lock = threading.Lock()
         self._cell_locks = {}
         self.sheets = hklidar.at(cache_dir, fetcher)     # (Hong Kong's LiDAR sheets: the terrain reads them too)
+        self.scot = (lidarscot.LidarScot(os.path.join(cache_dir, "lidarscot"), fetcher)
+                     if SCOT_ON and cache_dir and fetcher is not None else None)
         dedom.configure(cache_dir, fetcher)             # (Germany's deck shards: their manifest pinned in the cache)
         self.stats = {"cells": 0, "requests": 0, "bytes": 0, "seconds": 0.0}     # (built here, not read from disk)
         self._raw = OrderedDict()           # (dataset, node) -> its .laz bytes (_node_bytes; RAW_NODES_MB kept)
@@ -806,6 +813,18 @@ class RoadZ:
     def lidar_wanted(self, key):
         """Do this cell's road heights read a LiDAR (gap_answers)? No network."""
         return bool(self.lidar_sources(key))
+
+    def scot_at(self, key=None, lonlat=None):
+        """Is cell key (or the midpoint of lonlat) in Scotland, where the `scot` source may know road heights?"""
+        if self.scot is None:
+            return False
+        if key is not None:
+            la, lo = key.center()
+        elif lonlat is not None and len(lonlat):
+            la, lo = float(lonlat[len(lonlat) // 2][1]), float(lonlat[len(lonlat) // 2][0])
+        else:
+            return False
+        return _in(SCOT_BOUNDS, la, lo)
 
     def lidar_on_disk(self, key):
         """Is this cell's LiDAR kept on disk already (or in its CIP cell: written out now)? No network."""
@@ -932,7 +951,8 @@ class RoadZ:
                         if src == "lidar":
                             got = self._lidar(key, cdn_only=True) if cdn_only else self._lidar(key)
                         else:
-                            got = {"ign": self._ign, "nvdb": self._nvdb, "tlm": self._tlm, "hk": self._hk}[src](key)
+                            got = {"ign": self._ign, "nvdb": self._nvdb, "tlm": self._tlm, "hk": self._hk,
+                                   "scot": self._scot}[src](key)
                     except _CellBuilt:      # (another process's: read as any cell on disk, not written again)
                         got = Lines.load(p)
                         with open(p + ".gaps.json", encoding="utf-8") as fh:
@@ -1418,6 +1438,35 @@ class RoadZ:
                 if len(ring) >= 2 and inside.any():
                     out.append((ring, max(2.5, w / 2)))
         return out
+
+    def _scot(self, key):
+        """The cell's Lines of Scotland's road heights: the map's ground parts at the DTM and its bridge parts
+        at the DSM, sampled from lidarscot.py; level 0 / 1, on our DEM's datum (corrected). No point clouds."""
+        import roads
+        if self.scot is None or self.md is None:
+            raise _NoProduct
+        feats = self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
+        if feats is None or not len(feats):
+            return Lines.build([], corrected=True)
+        names = feats.attrs.get("name")
+        rows = []
+        for i in range(len(feats)):
+            rng_i = roads.level_ranges(feats, i)
+            name = str(names[i]) if names is not None and len(names) > i else ""
+            for want, level in (("ground", 0), ("bridge", 1)):
+                for ring in roads._parts_by_level_new(feats, i, want, rng_i):
+                    ll = np.asarray(ring, np.float64)[:, :2]
+                    if len(ll) < 2:
+                        continue
+                    got = self.scot.sample(ll[:, 1], ll[:, 0], "dsm" if level else "dtm")
+                    if got is None:
+                        continue
+                    z, ok = got
+                    z = np.where(ok, z, np.nan)
+                    if np.isfinite(z).sum() < 2:
+                        continue
+                    rows.append((ll, z, level, "", name))
+        return Lines.build(rows, corrected=True)
 
     def _gap_candidates(self, key):
         """roads.lidar_gap_candidates of the cell whose deck end (the line's first point) lies in its box: [(fid, lonlat
@@ -2181,7 +2230,7 @@ class RoadZ:
             if not np.isfinite(z).any():
                 continue
             off = 0.0
-            if src != "lidar":
+            if src not in ("lidar", "scot"):
                 off = self._local_offset(src, cells, xy, frame)
                 if off is None:
                     continue

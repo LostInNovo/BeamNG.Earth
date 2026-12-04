@@ -3608,6 +3608,18 @@ class _Planner:
         prov = roadz.PROVIDER
         if prov is None or not prov.enabled:
             return None
+
+        def obs(xy, spec):
+            try:
+                return prov.observed(self.frame, xy, spec.width / 2, 0)
+            except Exception as e:      # the DEM's rather than no grading
+                _caught(e)
+                log.debug("grading: measured road heights: %s: %s", type(e).__name__, e)
+                return None
+
+        # Scotland: the "scot" source is the map's own ground/bridge parts read at the DTM/DSM (roadz._scot)
+        if getattr(prov, "scot_at", None) is not None and prov.scot_at(key, lonlat):
+            return obs
         if not (self._coarse(key) if key is not None else self._coarse_ll(lonlat)):
             if not APPROACH_LIDAR_ON or not getattr(prov, "lidar", False):
                 return None
@@ -3639,14 +3651,6 @@ class _Planner:
                     log.debug("grading: bridge ends at once: %s: %s", type(e).__name__, e)
             approach_obs.prepare = prepare
             return approach_obs
-
-        def obs(xy, spec):
-            try:
-                return prov.observed(self.frame, xy, spec.width / 2, 0)
-            except Exception as e:      # the DEM's rather than no grading
-                _caught(e)
-                log.debug("grading: measured road heights: %s: %s", type(e).__name__, e)
-                return None
         return obs
 
     def _touches_bridge_ends(self, xys):
