@@ -1102,7 +1102,7 @@ class Dem:
     def _fetch_raw(self, src, z, x, y, url, path, miss, mk, kind):
         """Raw tile (z, x, y) from src's host (_download's network part): one download on the machine at a time
         (SINGLE_FLIGHT); bytes, or None for a 404 (remembered)."""
-        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind in SPECULATIVE + ("predownload",)
+        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind in SPECULATIVE
                 and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
             # (only the unversioned endpoint could serve it: no lock, no wait)
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
@@ -1171,7 +1171,7 @@ class Dem:
 
     def _endpoint_standin(self, mk, url, kind):
         """An unversioned demand answer. Even a cached 404 can affect a ground filter or an ancestor choice."""
-        if kind in SPECULATIVE + ("predownload",):
+        if kind in SPECULATIVE:
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
         if revisit.endpoint_session():
             # (tq187: the archives' binding is absent for this whole start, so a retry would read the endpoint again
