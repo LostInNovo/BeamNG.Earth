@@ -100,11 +100,14 @@ The roadmap issue tracks these and the LAZ road/bridge-deck work:
 
 ```bash
 cd server && python -m unittest tests.test_lidarscot -v
+cd server && python -m unittest tests.test_roadz_scot -v
+cd server && BNE_LIVE_LIDAR=1 python -m unittest tests.test_lidarscot_live tests.test_roadz_scot_live -v
 ```
 
 The unit tests cover the OS-grid boxes, the projection against PROJ values, Scotland-only coverage, the
-dataset preference and gap filling, a z15 tile's shape, canopy = DSM - DTM, and a missing index. A live
-probe (not a unit test) reads a real tile:
+dataset preference and gap filling, a z15 tile's shape, canopy = DSM - DTM, the `roadz` `scot` Lines built
+from map parts + DTM/DSM, and `observed()` using them. The live tests read a real phase-4 tile and prove
+the DTM road profile and the observed road heights.
 
 ```python
 import lidarscot, netfetch
@@ -117,7 +120,7 @@ print(ls.sample(56.18, -3.93))       # e.g. (177.2 m, True) from phase 4
 - Coverage is patchy, as the publishers' programme is: check the index for a place. `56.18, -3.93`
   (NN80SW) is covered by phase 4 (DTM and DSM), while `56.4, -4.8` is a gap in the current index there,
   so Mapterhorn's heights remain. `LidarScot.covers`/`_candidates` decide before any request.
-- The DTM feeds the terrain and therefore road grading; the LAZ point clouds (bridge decks, exact road
-  surfaces) are not read yet. A `roadz` source for Scottish decks would be the next step.
+- The `scot` roadz source measures the map's ground and bridge lines from the DTM/DSM. The LAZ point
+  clouds (exact bridge decks and road surfaces) are not read yet; the roadmap issue tracks that.
 - The Helmert datum shift is 2-5 m; OSTN15 would need a grid file.
 - The files are rehosted nowhere: each player fetches and caches its own copy.
