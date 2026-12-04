@@ -1,0 +1,82 @@
+# Scotland's LiDAR (Scottish Remote Sensing Portal)
+
+BeamNG.Earth's near terrain (z15 and deeper) over Scotland now reads the public-sector LiDAR instead of
+Mapterhorn's mix of coarse models where the files exist, and the DSM minus the DTM gives measured tree
+and roof heights for the canopy layer.
+
+## Data
+
+Source: the public S3 bucket `srsp-open-data` in `eu-west-2` (no credentials), prefix `lidar/`, from
+<https://remotesensingdata.gov.scot>. The files are GeoTIFFs/COGs in EPSG:27700, named by their OS grid
+square (`NN80SW_50CM_DTM_PHASE4.tif`: the 5 km SW quadrant of NN80; `NG2004_50cm_DTM_ScotlandNationalLiDAR.tif`:
+the 1 km square NG 20 04).
+
+Indexed products:
+
+| Prefix | Product | Coverage |
+|---|---|---|
+| `lidar/phase-1` … `phase-6` | DTM, DSM (1 m and 0.5 m) | the public-sector phases, 2012-2022 |
+| `lidar/national-lidar-programme` | DTM, DSM (0.5 m), LAZ 10 ppm | National Land LiDAR Programme 2025-27, released in blocks |
+| `lidar/coastal/coastal-2025-2026` | DTM, DSM | the 2025-26 coastal survey |
+| `lidar/outer-hebrides/2019` | DTM, DSM (25 cm) | the settled areas, Outer Hebrides |
+| `lidar/orkney-islands-council-23` | DTM, DSM (0.5 m) | Orkney 2023 |
+
+Historic Environment Scotland's site surveys are deliberately not indexed: several are under the
+Non-Commercial Government Licence or site-specific terms. The phase-2 LAZ files are non-commercial too;
+the DTM/DSM used here are OGL v3.
+
+## Index
+
+`server/lidarscot_index.json.gz` is built by:
+
+```bash
+python tools/build_lidarscot_index.py
+```
+
+It lists every DTM/DSM key with its product, dataset, resolution, year, licence and OS-grid box
+(22,299 entries, ~126 kB). Re-run it when the portal publishes a block (the national programme releases
+about every six months). `server/scotgrid.py` parses the OS grid tokens; `server/scotproj.py` converts
+WGS 84 to EPSG:27700 with the OSGB36 Helmert transform (checked against PROJ at five points; 2-5 m,
+because OSTN15 is not carried). The COG reader (`server/cog.py`) reads only the blocks under the points,
+and `rangeread` keeps them on disk.
+
+## Wiring
+
+- `server/lidarscot.py`: `LidarScot.tile(z, x, y)` returns `(heights float32 [512, 512], valid bool)` on
+  the DEM's grid; `canopy(lat, lon)` returns DSM - DTM. It prefers the lowest resolution, then the newest
+  file, and fills gaps from older/coarser files. Files outside EPSG:27700 are skipped.
+- `server/dem.py`: `_scotland` blends the DTM into the near terrain (`z >= 15`), only where
+  `LidarScot.covers` says the tile meets Scotland. It never loads the index outside Scotland.
+- `server/maprasters.py`: `scot_canopy` fills the canopy raster from DSM - DTM where both cover a cell.
+- `server/netfetch.py`: the bucket is a range-read host (6 concurrent, optional, cached).
+- Credit ids: `dem:lidarscot`, `canopy:lidarscot` (`server/credits.py`); the full attributions are in
+  `CREDITS.md` and `SOURCES.md`.
+
+Switches:
+
+- `BNE_LIDARSCOT=off`: Mapterhorn only.
+- `BNE_SCOT_CANOPY=off`: the Meta / WRI canopy only.
+- `BNE_LIDARSCOT_INDEX=<path>` is not a switch; point `LidarScot`'s `index_path` at another index in code.
+
+## Tests
+
+```bash
+cd server && python -m unittest tests.test_lidarscot -v
+```
+
+The unit tests cover the OS-grid boxes, the projection against PROJ values, Scotland-only coverage, the
+dataset preference and gap filling, a z15 tile's shape, canopy = DSM - DTM, and a missing index. A live
+probe (not a unit test) reads a real tile:
+
+```python
+import lidarscot, netfetch
+ls = lidarscot.LidarScot(cache_dir, netfetch.Fetcher(stats_dir=...))
+print(ls.sample(56.18, -3.93))       # e.g. (177.2 m, True) from phase 4
+```
+
+## Limits / next
+
+- The DTM feeds the terrain and therefore road grading; the LAZ point clouds (bridge decks, exact road
+  surfaces) are not read yet. A `roadz` source for Scottish decks would be the next step.
+- The Helmert datum shift is 2-5 m; OSTN15 would need a grid file.
+- The files are rehosted nowhere: each player fetches and caches its own copy.

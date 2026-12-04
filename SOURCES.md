@@ -66,6 +66,17 @@ downloaded on 2026-11-30. The index SHA-256 is `b21777a5dd56af562fae1bc9fc965dd8
 The download ETag is unavailable. The bundled `class12.bin` SHA-256 is
 `13d9af370da8bbb0fa800ef391134166e7c4c110f22cdfce0b975c1360c498a1`. [Class map provenance](server/data/class12.NOTICE.md)
 
+### Scotland: Scottish Remote Sensing Portal LiDAR
+
+| Dataset | Host | What it gives | If it is not there | Status |
+|---|---|---|---|---|
+| Scottish public-sector LiDAR DTM/DSM (phases 1-6, National Land LiDAR Programme 2025-27, coastal 2025-26, Outer Hebrides 2019, Orkney 2023) | `srsp-open-data.s3.eu-west-2.amazonaws.com` (public, no credentials; `server/lidarscot.py`, index `server/lidarscot_index.json.gz`) | Near terrain (z15+) and measured canopy (DSM - DTM) in Scotland, from 0.25-1 m GeoTIFFs; COG range reads only, cached on disk | Mapterhorn's heights and the Meta / WRI canopy, as before | optional, on by default in Scotland (`BNE_LIDARSCOT=off`, `BNE_SCOT_CANOPY=off`) |
+
+The files are published under the Open Government Licence v3 unless noted: Crown copyright Scottish
+Government, SEPA, Scottish Water, Orkney Islands Council and the other programme partners; each
+dataset's own attribution is in `CREDITS.md`. HES site surveys are excluded (some are
+non-commercial). Nothing is rehosted: each player's server fetches and caches what it needs.
+
 ## Aerial and satellite photos (what the ground looks like)
 
 The ground's texture comes from the best photo available at each spot, in this order: a regional service, the US

@@ -156,6 +156,26 @@ only, nothing redistributed. Licence notes marked *(verify)* must be re-checked 
 | LiDAR HD | IGN France | buildings, canopy heights | Etalab Open Licence 2.0 | "IGN - LiDAR HD" | planned |
 | Mapillary street-level imagery | Mapillary (Meta) | tuning the city generator against real photos | CC BY-SA 4.0, free API token | "Street-level imagery: Mapillary" | planned (reference) |
 
+## Scottish LiDAR (Scottish Remote Sensing Portal)
+
+The public-sector LiDAR DTM/DSM GeoTIFFs in the public `srsp-open-data` bucket (eu-west-2, no
+credentials), listed by `server/lidarscot_index.json.gz` (`tools/build_lidarscot_index.py`) and read by
+`server/lidarscot.py`:
+
+| Dataset | Publisher | Use | Licence / attribution |
+|---|---|---|---|
+| LiDAR for Scotland phases 1-6 (DTM/DSM, 0.5-1 m) | Scottish Government GI-SAT, SEPA, Scottish Water; data by Fugro/Blom | Near terrain (z15+) in Scotland | Open Government Licence v3; "Crown copyright Scottish Government, SEPA and Scottish Water" (per phase) |
+| National Land LiDAR Programme 2025-27 (DTM/DSM, 0.5 m; 10 ppm LAZ) | Scottish Government / RESAS / Digital Directorate, SEPA, Forestry and Land Scotland, NatureScot, Scottish Water, Scottish Forestry; data by Bluesky | Near terrain in the released blocks | Open Government Licence v3; "Crown copyright Scottish Government" |
+| 2025-26 coastal LiDAR (DTM/DSM) | Scottish Government / Dynamic Coast | Near terrain along the coast | Open Government Licence v3; "Crown copyright Scottish Government" |
+| Outer Hebrides 2019 (DTM/DSM, 25 cm) | SEPA; data by Bluesky | Near terrain in the settled areas | Open Government Licence v3; "© SEPA (2019)" |
+| Orkney Islands Council 2023 (DTM/DSM, 0.5 m; 16 ppm LAZ) | Orkney Islands Council; data by Field Group AS | Near terrain in Orkney | Crown copyright Orkney Islands Council; Open Government Licence v3 |
+| Scottish LiDAR canopy (DSM - DTM) | as above | Measured tree/roof heights where both models cover | as above, plus Meta / WRI CC BY 4.0 elsewhere |
+
+Historic Environment Scotland's site surveys are **not** included: several are under the
+Non-Commercial Government Licence or site-specific terms. The app never rehosts the files; each
+player's server fetches the COG ranges it needs and caches them on that computer. `BNE_LIDARSCOT=off`
+turns the terrain off, `BNE_SCOT_CANOPY=off` the canopy.
+
 ## Software and libraries
 
 | Software | Used for | Licence | Status |
