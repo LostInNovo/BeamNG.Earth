@@ -71,6 +71,9 @@ ENV = os.environ.get("BNE_V2_CIP", "").strip().lower()      # "on" / "off" decid
 ON = ENV == "on"
 BASE_URL = (os.environ.get("BNE_V2_CIP_URL") or "").strip().rstrip("/")
 BUILD = (os.environ.get("BNE_V2_CIP_BUILD") or "").strip()
+# Local workaround: read a prebuilt whose inputs.code differ from this server's own (a build awaiting its rebuild).
+# Off unless asked: the archive is normally refused, and the sources are read instead.
+ACCEPT_OTHER_CODE = (os.environ.get("BNE_CIP_ACCEPT_OTHER_CODE") or "").strip().lower() in ("1", "on", "yes", "true")
 WEEKLY = ("osmtags", "rails", "lanes", "stations")   # data builds a build pins (inputs()["data"])
 # section order in a cell: what most reads want first (a partial decode stops at the end of the section asked for; the
 # quality record's ~360 bytes first); the connectors before the roads, whose connector references are coded as indexes into them (cip.rs 'X')
@@ -205,7 +208,11 @@ class Archive(bnwt.Archive):
         theirs = (m.get("inputs") or {}).get("code") or {}
         diff = sorted(k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k))
         if diff:
-            raise bnwt.Unavailable(f"{self.url}: built by other code ({', '.join(diff)} differ)")
+            if ACCEPT_OTHER_CODE:
+                log.warning("cip %s: reading a build made by other code (%s differ): BNE_CIP_ACCEPT_OTHER_CODE",
+                            self.r.build, ", ".join(diff))
+            else:
+                raise bnwt.Unavailable(f"{self.url}: built by other code ({', '.join(diff)} differ)")
 
     def has_layer(self, layer):
         return True
