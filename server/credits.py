@@ -71,6 +71,8 @@ ELEVATION = {
     demmod.MAPTERHORN["name"]: "Mapterhorn (https://mapterhorn.com/attribution)",     # (z0-12 from the project's tile host: still Mapterhorn's)
     demmod.AWS["name"]: "AWS Terrain Tiles / Mapzen",
     "lidarbc": "Contains information licensed under the Open Government Licence - British Columbia (LidarBC)",
+    "lidarscot": "Scottish Remote Sensing Portal LiDAR (Open Government Licence v3; Crown copyright Scottish Government; "
+                 "Orkney Islands Council; SEPA; see SOURCES.md for each dataset's attribution)",
     "hrdem": "Contains information licensed under the Open Government Licence - Canada "
              "(Natural Resources Canada, HRDEM - CanElevation Series)",
     "hkdtm": "2020 LiDAR terrain model of the Civil Engineering and Development Department, (c) Government of the Hong "
@@ -101,6 +103,7 @@ SHORT = {
     f"dem:{demmod.MAPTERHORN['name']}": "Mapterhorn", f"dem:{demmod.AWS['name']}": "AWS Terrain Tiles / Mapzen",
     f"dem:{polardem.SOURCE}": "Copernicus DEM (DLR, Airbus)",
     "dem:hrdem": "NRCan HRDEM (OGL-Canada)", "dem:lidarbc": "LidarBC (OGL-BC)",
+    "dem:lidarscot": "Scottish LiDAR (OGL v3)",
     "dem:hkdtm": "HK Gov CEDD LiDAR (DATA.GOV.HK, CSDI)",
     WEATHER_ID: "Open-Meteo",
     IMS_ID: "NOAA IMS",
@@ -114,6 +117,7 @@ FEATURES = {
     "map:USGS Lidar": "USGS Lidar", "map:doi:10.5281/zenodo.8174931": "Shi et al. (East Asia buildings)",
     "land:esa-worldcover": "ESA WorldCover", "canopy:meta-wri-chm": "Meta & WRI",
     "canopy:lidarbc-chm": "LidarBC (OGL-BC)",
+    "canopy:lidarscot": "Scottish LiDAR (OGL v3)",
     "sea:noaa": "NOAA NCEI", "bridge:nbi": "FHWA NBI", "bridge:wikidata": "Wikidata",
     "model:3dmr": "3D Model Repository (3dmr.eu)",
     "roof:lod2-de": "German states' LoD2 roofs (GeoBasis-DE)",
@@ -243,6 +247,8 @@ def tile_sources(frame, bbox, dem, zoom, used):
                 ids.add("dem:hrdem")
             if k in getattr(dem, "lidarbc_served", ()):
                 ids.add("dem:lidarbc")
+            if k in getattr(dem, "lidarscot_served", ()):
+                ids.add("dem:lidarscot")
             if k in getattr(dem, "hkdtm_served", ()):
                 ids.add("dem:hkdtm")
     if callable(getattr(dem, "polar", None)) and polar_covered(frame, bbox, dem.polar()):

@@ -59,6 +59,7 @@ import hkdtm as hkdtmmod
 import hklidar
 import hrdem as hrdemmod
 import lidarbc as lidarbcmod
+import lidarscot as lidarscotmod
 import mtrelease
 from mtrelease import COVERAGE_URL, MT_RELEASE, mapterhorn_cache_prefix, pinned_release, release_dir
 import netfetch
@@ -138,6 +139,9 @@ HRDEM = os.environ.get("BNE_HRDEM", "1") != "0"
 # ~15 MB a square km of near terrain, and a first visit on Vancouver Island took ~60 s longer to its roads (four
 # fresh towns, 2026-10-28: all 36 road tiles at 85-88 s against 23-26 s). HRDEM (its overviews) stays on.
 LIDARBC = HRDEM and os.environ.get("BNE_LIDARBC", "0") == "1"
+# Scotland's open LiDAR terrain/surface models (lidarscot.py): on by default, only where its index covers
+# Scotland's near terrain (z15+). A place outside Scotland never reads the index or the bucket.
+LIDARSCOT = os.environ.get("BNE_LIDARSCOT", "on") != "off"
 # HRDEM read whole for the near terrain (z15 and deeper, 2 m): opt-in too (2026-10-28, four fresh Vancouver Island
 # towns: all road tiles at 33-53 s against 20-22 s without, 61-72 MB a place). Its coarse overview still lines the
 # far tiles up with the lidar ground (_hrdem_bias: a few MB).
@@ -739,6 +743,9 @@ class Dem:
         self.lidarbc_served = set()     # tile keys with LidarBC heights in them
         self.lidarbc_sparse = (lidarbcmod.LidarBC(os.path.join(cache_dir, "lidarbc-sparse"), self.fetcher,
                                                   block=BIAS_BLOCK) if LIDARBC else None)
+        self.lidarscot = (lidarscotmod.LidarScot(os.path.join(cache_dir, "lidarscot"), self.fetcher)
+                          if LIDARSCOT else None)
+        self.lidarscot_served = set()   # tile keys with Scottish LiDAR heights in them (the data credits)
         self.hrdem_served = set()       # tile keys with HRDEM heights in them (the data credits)
         # (the LiDAR sheets the road heights read too: <cache>/hklidar)
         self.hkdtm = (hkdtmmod.HkDtm(hklidar.at(os.path.dirname(cache_dir), self.fetcher)) if hkdtmmod.ON
@@ -892,6 +899,34 @@ class Dem:
         with self._lock:
             for name in used:
                 (self.lidarbc_served if name == "lidarbc" else self.hrdem_served).add(key)
+        return out
+
+    def _scotland(self, key, a):
+        """Tile key's heights a with Scotland's open LiDAR DTM (lidarscot.py) put in where it covers the
+        near terrain. Mapterhorn's heights stay outside its files and its zooms."""
+        z, x, y = key
+        if a is None or self.lidarscot is None or z < lidarscotmod.MIN_ZOOM or not self.lidarscot.covers(z, x, y):
+            return a
+        try:
+            got = self.lidarscot.tile(z, x, y)
+        except (netfetch.FetchError, OSError, ValueError) as e:
+            self._count("lidarscot:error")
+            self._partial()                 # (not mirrored: asked again next time)
+            log.debug("lidarscot %s: %s", key, e)
+            return a
+        if got is None:
+            return a
+        h, ok = got
+        out = self._blend(key, a, h, ok)
+        if out is a:
+            return a
+        self._count("lidarscot:tile")
+        with self._lock:
+            first = not self.lidarscot_served
+            self.lidarscot_served.add(key)
+        if first:
+            log.info("lidarscot: first LiDAR tile %s (%d of %d px, %.0f-%.0f m)",
+                     key, int(ok.sum()), int(ok.size), float(h[ok].min()), float(h[ok].max()))
         return out
 
     def _hongkong(self, key, a):
@@ -1106,6 +1141,10 @@ class Dem:
                 and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
             # (only the unversioned endpoint could serve it: no lock, no wait)
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
+        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind == "predownload"
+                and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
+            # (this fork: a pre-download takes the live endpoint's stand-in; it is not a pinned tile)
+            return self._endpoint_standin(mk, url, kind)
         # (one folder of their own: not among the tiles, whose folders the map's cache view counts by name)
         lock = self._raw_lock(mk)
         mine = False
@@ -1813,7 +1852,7 @@ class Dem:
         return None
 
     def _make_tile(self, key):
-        return self._hongkong(key, self._canada(key, self._make_tile0(key)))
+        return self._hongkong(key, self._canada(key, self._scotland(key, self._make_tile0(key))))
 
     def _make_tile0(self, key):
         fast.require(678, "DEM source selection")

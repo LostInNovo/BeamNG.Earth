@@ -69,9 +69,10 @@ class WordingTest(unittest.TestCase):
 
     def test_elevation_and_weather(self):
         self.assertEqual(set(credits.ELEVATION), {demmod.MAPTERHORN["name"], demmod.AWS["name"], polardem.SOURCE,
-                                                  "lidarbc", "hrdem", "hkdtm"})
+                                                  "lidarbc", "hrdem", "hkdtm", "lidarscot"})
         # the open government licences' required wording ("Contains information licensed under ...")
         self.assertIn("Open Government Licence - British Columbia", credits.ELEVATION["lidarbc"])
+        self.assertIn("Open Government Licence v3", credits.ELEVATION["lidarscot"])
         self.assertIn("Open Government Licence - Canada", credits.ELEVATION["hrdem"])
         self.assertIn("(c) Government of the Hong Kong SAR, from DATA.GOV.HK and the CSDI Portal",
                       credits.ELEVATION["hkdtm"])

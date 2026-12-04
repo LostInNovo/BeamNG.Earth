@@ -313,6 +313,11 @@ POLICIES = {
     # British Columbia's lidar DEMs (lidarbc.py): range reads of the Province's open bucket; optional
     "nrs.objectstore.gov.bc.ca": HostPolicy(rate=20.0, burst=40.0, max_conc=6, daily_budget=None, allow_prefetch=True,
                                             offline_ok=True, miss_ttl=None, binary=True, timeout=30.0, optional=True),
+    # Scotland's public-sector LiDAR (lidarscot.py): COG range reads of the Scottish Remote Sensing Portal's bucket
+    # (eu-west-2, no credentials); optional, and only asked where its index covers Scotland
+    "srsp-open-data.s3.eu-west-2.amazonaws.com": HostPolicy(rate=20.0, burst=40.0, max_conc=6, daily_budget=None,
+                                                             allow_prefetch=True, offline_ok=True, miss_ttl=None,
+                                                             binary=True, timeout=30.0, optional=True),
     # Canada's lidar terrain model (hrdem.py): range reads of NRCan's COG mosaic; optional (Mapterhorn stands in)
     "canelevation-dem.s3.ca-central-1.amazonaws.com": HostPolicy(rate=20.0, burst=40.0, max_conc=6, daily_budget=None,
                                                                  allow_prefetch=True, offline_ok=True, miss_ttl=None,
