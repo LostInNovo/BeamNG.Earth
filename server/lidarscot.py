@@ -189,6 +189,12 @@ class LidarScot:
             return None
         return np.ascontiguousarray(h, np.float32), np.ascontiguousarray(ok)
 
+    def road_profile(self, lat, lon, product="dtm", files=None):
+        """DTM (or DSM) heights (m) at road-centreline points, and validity; None where no file covers them.
+        `dem._scotland` blends the DTM into the near terrain, which grading reads for road grades; this is
+        the same reader exposed for a route or a probe."""
+        return self.sample(lat, lon, product, files)
+
     def canopy(self, lat, lon, files=None):
         """Measured canopy height (m: DSM - DTM, trees and roofs) at WGS84 points, and validity; None where
         both products do not cover them."""

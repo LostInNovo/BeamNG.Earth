@@ -58,6 +58,38 @@ Switches:
 - `BNE_SCOT_CANOPY=off`: the Meta / WRI canopy only.
 - `BNE_LIDARSCOT_INDEX=<path>` is not a switch; point `LidarScot`'s `index_path` at another index in code.
 
+## Road heights
+
+The DTM is blended into the near terrain (`dem._scotland`), and `grading` reads that terrain for road
+grades; `LidarScot.road_profile(lat, lon)` exposes the same DTM/DSM heights along a road centreline for a
+route or a probe. A live test over a covered phase-4 segment at 56.18, -3.93:
+
+```bash
+cd server && BNE_LIVE_LIDAR=1 python -m unittest tests.test_lidarscot_live -v
+```
+
+gave DTM `177.23, 178.38, 179.46, 180.26, 180.61 m` and DSM alongside, i.e. the road surface on the
+LiDAR ground. The LAZ point clouds (exact road/bridge decks) are **not** read yet; see the roadmap issue.
+
+## Other free elevation sources (deferred)
+
+These were checked for this fork and are not adapters yet:
+
+- **OS Terrain 50** (OGL, 50 m DTM, all GB): a coarse fallback; Mapterhorn and the Scottish DTM are
+  better wherever they exist, so no adapter.
+- **Copernicus DEM GLO-30** (free DSM, 30 m): Mapterhorn already incorporates Copernicus; a separate
+  read would only duplicate it.
+- **FABDEM** (CC BY-NC-SA, 30 m bare earth): non-commercial and coarser than the Scottish DTM; deferred
+  on both licence and resolution.
+- **GEDI L2A/L3 and ICESat-2 ATL08** (NASA, sparse ground/canopy): research-grade sampling, not a
+  terrain source at the resolution the road grading needs; deferred.
+- **EA / NRW / Northern Ireland LiDAR**: outside Scotland (and Northern Ireland is sparse), so not in
+  this fork's focus.
+- **HES site surveys**: small, several non-commercial; excluded deliberately.
+
+The roadmap issue tracks these and the LAZ road/bridge-deck work:
+<https://github.com/LostInNovo/BeamNG.Earth/issues/1>.
+
 ## Tests
 
 ```bash
