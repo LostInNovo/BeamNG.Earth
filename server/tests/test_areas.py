@@ -236,6 +236,44 @@ class AreasTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertEqual(len(s.mapdata.got) + len(s.dem.got), n, "paused: no more downloads")
 
+    def test_idle_downloads_overlap_and_driving_ones_do_not(self):
+        """Pre-caching was one request at a time ("super slow", Windows, 2026-12-03): while the player is parked the
+        data steps run IDLE_THREADS at once; while driving, one at a time as before."""
+        for driving, want_max in ((False, 4), (True, 1)):
+            with self.subTest(driving=driving):
+                s = StubServer()
+                s.driving = lambda d=driving: d
+                lock, now, peak = threading.Lock(), [0], [0]
+                real = s.dem.predownload
+
+                def slow(z, x, y, real=real, lock=lock, now=now, peak=peak):
+                    with lock:
+                        now[0] += 1
+                        peak[0] = max(peak[0], now[0])
+                    time.sleep(0.01)
+                    try:
+                        return real(z, x, y)
+                    finally:
+                        with lock:
+                            now[0] -= 1
+                s.dem.predownload = slow
+                tmp = tempfile.TemporaryDirectory()      # (its own store: the first run's done area is not walked again)
+                self.addCleanup(tmp.cleanup)
+                with mock.patch.object(areas, "IDLE_THREADS", 4), mock.patch.object(areas, "DUTY_DRIVE", 1.0):
+                    a = areas.Areas(tmp.name, s)
+                    a.start()
+                    ok, aid = a.add(*BOX)
+                    self.assertTrue(wait_for(lambda: a.message()["areas"][0]["state"] == "done", 30.0))
+                self.assertGreater(len(s.dem.got), 8)
+                if driving:
+                    self.assertEqual(peak[0], 1)
+                else:
+                    self.assertGreater(peak[0], 1)
+                    self.assertLessEqual(peak[0], want_max)
+                n = len(a.steps(BOX))
+                self.assertEqual(a.message()["areas"][0]["done"], n, "every step counted once")
+                a.close()
+
     def test_items_failing_every_pass_end_as_unavailable(self):
         """GitHub #917: a DEM tile no host has failed every pass, and the area stood at 99 % all night (a pass every
         half hour). After MAX_FAILED_PASSES passes in a row the area is done, the tile counted unavailable; a restart

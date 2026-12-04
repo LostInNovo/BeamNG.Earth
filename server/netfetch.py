@@ -1146,7 +1146,8 @@ class HttpsTransport:
     HTTPS_PROXY / NO_PROXY (and urllib.request.getproxies() as a fallback) so users behind a corporate proxy can reach
     the data sources; SOCKS proxies are not supported (PySocks is not a dependency)."""
 
-    POOL_IDLE_MAX = 16          # idle connections kept per host (and proxy)
+    POOL_IDLE_MAX = 32          # idle connections kept per host (and proxy): the busiest tile hosts allow 32 requests at
+                                # once (max_conc), and with 16 kept a burst's other half was closed and opened again
     POOL_IDLE_S = 30.0          # s an idle connection is kept (hosts close theirs after ~20-60 s idle: a request on an
                                 # older one would likely cost a failed send and a fresh connection anyway)
 

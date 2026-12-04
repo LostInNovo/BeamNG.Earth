@@ -89,6 +89,14 @@ MAPDATA_DL_BYTES = 6e6      # downloaded per new cell, all its layers (Overture'
                             # share them)
 REQUEST_S = 0.35            # one request at a time
 FAST_THREADS = 24           # fast mode: a data phase's steps at once (each host still at its netfetch max_conc)
+# Idle mode (the slow mode's downloads, which were one request at a time: "pre caching is super slow", Windows, 2026-12-03):
+# while the player is not driving, the data and lidar steps run this many at once (each host still at its netfetch caps
+# and the predownload share of its day, every step still through _gate: nothing runs while live work is in flight). While
+# driving it is one at a time at DUTY_DRIVE, as before. BNGE_PRECACHE_THREADS=1: always one at a time.
+try:
+    IDLE_THREADS = max(1, int(os.environ.get("BNGE_PRECACHE_THREADS", "6")))
+except ValueError:
+    IDLE_THREADS = 6
 FAST_DEFER_S = 0.25         # ... a refused request (its host's slots or tokens taken) asked again after this
 FAST_DEFER_TRIES = 240      # ... this often (a minute), then skipped
 CELL_S = 3.0                # a cell's layers built from the downloads
@@ -331,6 +339,7 @@ class Areas:
         self.pinned_bytes = None
         self.pin_at = -1e18
         self.sent_at = 0.0
+        self._change_lock = threading.Lock()     # (_changed's status throttle: the idle area threads call it too)
         self._thread = None
         self._load()
 
@@ -898,12 +907,14 @@ class Areas:
 
     def _changed(self, force=False):
         now = time.monotonic()
-        if force or now - self.sent_at >= STATUS_S:
+        with self._change_lock:
+            if not force and now - self.sent_at < STATUS_S:
+                return
             self.sent_at = now
-            try:
-                self.notify()
-            except Exception:
-                pass
+        try:
+            self.notify()
+        except Exception:
+            pass
 
     # --- pins -------------------------------------------------------------------------------------
     def boxes(self):
@@ -1079,18 +1090,11 @@ class Areas:
                     return
                 failed, short = got
             else:
-                for st in todo:
-                    if not self._gate(a):
-                        return
-                    ok = self._step(a, st)
-                    if ok is None:          # waiting (budget / offline): this pass ends
-                        return
-                    if ok:
-                        a["done"] += 1
-                        short += ok == "short"
-                    else:
-                        failed += 1
-                    self._changed()
+                got = self._run_slow(a, todo)
+                if got is None:             # paused / deleted / waiting (budget, offline): this pass ends
+                    self._fast_end(a, "waiting" if self._alive(a) else "stopped")
+                    return
+                failed, short = got
         finally:
             self.current = None
             if a.get("_world") is not None and any(st[0] == "geo" for st in steps):
@@ -1174,15 +1178,80 @@ class Areas:
             short += sum(1 for r in results if r == "short")
         return failed, short
 
+    def _run_slow(self, a, todo):
+        """The slow mode's walk over the steps not on disk. The downloads and the lidar run IDLE_THREADS at a time while
+        the player is not driving (each step still waits at _gate for the live pools to be idle; a host's own caps
+        and its predownload share still apply) and one at a time, paced, while driving. The world's geotiles stay one
+        at a time (road builds, CPU), after the downloads and the lidar they need are on disk, as in fast mode.
+        (failed, short), or None when the pass stops (waiting, paused, deleted)."""
+        from concurrent.futures import ThreadPoolExecutor
+        groups = [[st for st in todo if st[0] not in ("lidar", "geo")], [st for st in todo if st[0] == "lidar"],
+                  [st for st in todo if st[0] == "geo"]]
+        stop = threading.Event()
+        cv = threading.Condition()
+        running = [0]
+        failed = short = 0
+
+        def limit():
+            driving = getattr(self.s, "driving", None)
+            return 1 if driving is not None and driving() else IDLE_THREADS
+
+        def one(st, serial):
+            if stop.is_set():
+                return None
+            with cv:                            # (a slot: IDLE_THREADS while parked, one while driving)
+                while not stop.is_set() and running[0] >= (1 if serial else limit()):
+                    cv.wait(0.5)
+                if stop.is_set():
+                    return None
+                running[0] += 1
+            try:
+                if not self._gate(a):
+                    stop.set()
+                    return None
+                ok = self._step(a, st, idle=not serial)
+                if ok is None:                  # waiting (budget / offline): this pass ends
+                    stop.set()
+                    return None
+                if ok:
+                    with self.lock:
+                        a["done"] += 1
+                self._changed()
+                return ok
+            finally:
+                with cv:
+                    running[0] -= 1
+                    cv.notify_all()
+
+        for group in groups:
+            if not group:
+                continue
+            serial = group[0][0] == "geo"
+            width = 1 if serial else min(IDLE_THREADS, len(group), 64)
+            if width <= 1:
+                results = [one(st, serial) for st in group]
+            else:
+                with ThreadPoolExecutor(width, thread_name_prefix="areas-idle") as ex:
+                    results = list(ex.map(lambda st: one(st, serial), group))
+            if stop.is_set() or any(r is None for r in results):
+                return None
+            failed += sum(1 for r in results if r is False)
+            short += sum(1 for r in results if r == "short")
+        return failed, short
+
     def _wait(self, a, msg, seconds):
+        until = time.monotonic() + seconds
         with self.lock:
-            a["state"], a["msg"], a["retry_at"] = "waiting", msg, time.monotonic() + seconds
+            if until >= a.get("retry_at", 0.0):      # (parallel steps: never shorten a longer wait)
+                a["msg"], a["retry_at"] = msg, until
+            a["state"] = "waiting"
         self._changed(force=True)
 
-    def _step(self, a, st):
+    def _step(self, a, st, idle=False):
         """One plan step's downloads: True done, "short" done but short (Short: asked again later), False failed
-        (skipped this pass), None the pass waits. Every failure's reason is counted for the area's note."""
-        tries = FAST_DEFER_TRIES if self.is_fast(a) else DEFER_TRIES
+        (skipped this pass), None the pass waits. Every failure's reason is counted for the area's note. idle: one of
+        the slow mode's parallel parked workers (a host slot taken by a sibling: retry quickly, as fast mode does)."""
+        tries = FAST_DEFER_TRIES if (self.is_fast(a) or idle) else DEFER_TRIES
         for n in range(tries):
             t0 = time.monotonic()
             try:
@@ -1213,7 +1282,7 @@ class Areas:
                     if n + 1 == tries:
                         self._count_why(a, err)
                         break
-                    if self.is_fast(a):
+                    if self.is_fast(a) or idle:
                         time.sleep(FAST_DEFER_S)        # (the host's slots taken by this area's own other steps)
                     else:
                         self.wake.wait(DEFER_WAIT_S)    # (no spare tokens now: live play has them)
