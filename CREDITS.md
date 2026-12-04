@@ -171,10 +171,11 @@ credentials), listed by `server/lidarscot_index.json.gz` (`tools/build_lidarscot
 | Orkney Islands Council 2023 (DTM/DSM, 0.5 m; 16 ppm LAZ) | Orkney Islands Council; data by Field Group AS | Near terrain in Orkney | Crown copyright Orkney Islands Council; Open Government Licence v3 |
 | Scottish LiDAR canopy (DSM - DTM) | as above | Measured tree/roof heights where both models cover | as above, plus Meta / WRI CC BY 4.0 elsewhere |
 
-Historic Environment Scotland's site surveys are **not** included: several are under the
-Non-Commercial Government Licence or site-specific terms. The app never rehosts the files; each
-player's server fetches the COG ranges it needs and caches them on that computer. `BNE_LIDARSCOT=off`
-turns the terrain off, `BNE_SCOT_CANOPY=off` the canopy.
+Historic Environment Scotland: the 2017 and 2017-sp3 Rae Project surveys are Open Government Licence v3
+and included; the 2010/2016/2016-17 Fugro/Blom surveys are under the Non-Commercial Government Licence
+and are excluded unless `BNE_LIDARSCOT_NC=1`. The app never rehosts the files; each player's server
+fetches the COG ranges it needs and caches them on that computer. `BNE_LIDARSCOT=off` turns the terrain
+off, `BNE_SCOT_CANOPY=off` the canopy.
 
 ## Software and libraries
 

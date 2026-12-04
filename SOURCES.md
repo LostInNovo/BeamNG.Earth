@@ -74,8 +74,9 @@ The download ETag is unavailable. The bundled `class12.bin` SHA-256 is
 
 The files are published under the Open Government Licence v3 unless noted: Crown copyright Scottish
 Government, SEPA, Scottish Water, Orkney Islands Council and the other programme partners; each
-dataset's own attribution is in `CREDITS.md`. HES site surveys are excluded (some are
-non-commercial). Nothing is rehosted: each player's server fetches and caches what it needs.
+dataset's own attribution is in `CREDITS.md`. The HES 2017 / 2017-sp3 surveys are Open Government
+Licence v3 and included; the 2010/2016/2016-17 surveys are Non-Commercial Government Licence and gated
+(`BNE_LIDARSCOT_NC=1`). Nothing is rehosted: each player's server fetches and caches what it needs.
 
 ## Aerial and satellite photos (what the ground looks like)
 

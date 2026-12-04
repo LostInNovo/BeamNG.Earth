@@ -1,0 +1,50 @@
+{
+  "about": "Free Scottish/UK elevation sources considered by this fork, and whether an adapter exists. Machine-readable so tests can keep every source's licence and decision explicit.",
+  "sources": {
+    "scot-lidar": {
+      "status": "integrated",
+      "licence": "Open Government Licence v3; HES 2010/2016 are Non-Commercial (gated by BNE_LIDARSCOT_NC)",
+      "why": "Scottish Remote Sensing Portal public DTM/DSM COGs; near terrain, canopy and roadz road lines."
+    },
+    "os-terrain-50": {
+      "status": "deferred",
+      "licence": "Open Government Licence v3",
+      "why": "50 m DTM over all GB; Mapterhorn and the Scottish LiDAR are better wherever they exist, so it is a coarse fallback only."
+    },
+    "copernicus-glo-30": {
+      "status": "deferred",
+      "licence": "free Copernicus DEM licence (attribution)",
+      "why": "Mapterhorn already incorporates Copernicus; a separate global read would duplicate it. The polar caps use GLO-30 in polardem.py."
+    },
+    "fabdem": {
+      "status": "deferred",
+      "licence": "CC BY-NC-SA 4.0 (non-commercial)",
+      "why": "30 m bare-earth; non-commercial and coarser than the Scottish DTM."
+    },
+    "gedi-l2a-l3": {
+      "status": "deferred",
+      "licence": "NASA open data (public domain/free)",
+      "why": "Sparse spaceborne samples for ground/canopy; not a terrain source at the resolution road grading needs."
+    },
+    "icesat-2-atl08": {
+      "status": "deferred",
+      "licence": "NASA open data (public domain/free)",
+      "why": "Sparse spaceborne ground/canopy samples; research use, not a complete terrain layer."
+    },
+    "ea-nrw-ni-lidar": {
+      "status": "out-of-scope",
+      "licence": "OGL / Open Government Licence (per nation)",
+      "why": "England, Wales and Northern Ireland are outside this fork's Scotland focus; Northern Ireland's open coverage is sparse."
+    },
+    "hes-ogl-2017": {
+      "status": "integrated",
+      "licence": "Open Government Licence v3",
+      "why": "HES 2017 and 2017-sp3 surveys, indexed and used by the Scottish reader."
+    },
+    "hes-noncommercial": {
+      "status": "gated",
+      "licence": "Non-Commercial Government Licence",
+      "why": "HES 2010/2016/2016-17 surveys; indexed but off unless BNE_LIDARSCOT_NC=1."
+    }
+  }
+}

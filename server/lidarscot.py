@@ -51,6 +51,8 @@ TILE_CACHE_BYTES = 128 * 1024 * 1024
 CHM_MAX = 254                       # uint8 metres (255: nodata, as the Meta / WRI canopy model)
 # (south, west, north, east) WGS84: Great Britain north of the Solway, the Hebrides and Shetland
 SCOTLAND = (54.5, -8.9, 61.1, -0.5)
+# Non-commercial HES surveys (2010/2016/2016-17) are indexed but off unless asked; OGL entries are always used.
+NC = os.environ.get("BNE_LIDARSCOT_NC", "0").strip().lower() in ("1", "on", "yes", "true")
 # Dataset preference at the same resolution: the national programme first, then newer phases, then
 # the coastal/orkney/outer surveys. Resolution is the first key, then the year (newer first).
 RANK = {"national": 0, "phase-6": 1, "phase-5": 2, "phase-4": 3, "phase-3": 4, "phase-2": 5,
@@ -135,7 +137,8 @@ class LidarScot:
 
     def _candidates(self, product, e0, e1, n0, n1):
         out = [x for x in self._index()
-               if x[1] == product and _intersects(x[6], x[7], x[8], e0, e1, n0, n1)]
+               if x[1] == product and (x[5] == "OGL" or NC)
+               and _intersects(x[6], x[7], x[8], e0, e1, n0, n1)]
         out.sort(key=_rank)
         return out
 

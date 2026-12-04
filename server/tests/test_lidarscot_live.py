@@ -41,6 +41,22 @@ class LiveRoadProfileTest(unittest.TestCase):
             print("road DTM:", [round(float(v), 2) for v in h],
                   "DSM:", [round(float(v), 2) for v in sd[0]])
 
+    def test_warm_cache_is_reused_offline(self):
+        with tempfile.TemporaryDirectory() as cache:
+            f = netfetch.Fetcher(stats_dir=os.path.join(cache, "netstats"), offline=False)
+            ls = lidarscot.LidarScot(cache, f)
+            first = ls.sample(56.18, -3.93, "dtm")
+            self.assertIsNotNone(first)
+            h1, ok1 = first
+            # the same cache with an offline fetcher: no network may be needed
+            f2 = netfetch.Fetcher(stats_dir=os.path.join(cache, "netstats2"), offline=True)
+            ls2 = lidarscot.LidarScot(cache, f2)
+            second = ls2.sample(56.18, -3.93, "dtm")
+            self.assertIsNotNone(second, "the warm cache was not reused offline")
+            h2, ok2 = second
+            self.assertTrue(ok1.all() and ok2.all())
+            np.testing.assert_allclose(h2, h1, rtol=0.0, atol=1e-4)
+
 
 if __name__ == "__main__":
     unittest.main()

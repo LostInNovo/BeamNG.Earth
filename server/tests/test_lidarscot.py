@@ -111,6 +111,32 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(ls._index(), [])
         self.assertIsNone(ls.sample(56.18, -3.93))
 
+    def test_noncommercial_hes_gate(self):
+        index = os.path.join(self.tmp.name, "licences.json.gz")
+        entries = [["hes/ogl.tif", "dtm", "hes-2017", 0.25, 2017, "OGL", 225000, 729000, 10000],
+                   ["hes/nc.tif", "dtm", "hes-2016", 0.25, 2016, "NC", 225000, 729000, 10000]]
+        with gzip.open(index, "wt", encoding="utf-8") as f:
+            json.dump({"entries": entries}, f)
+        ls = lidarscot.LidarScot(self.tmp.name, None, index_path=index)
+        old = lidarscot.NC
+        try:
+            lidarscot.NC = False
+            self.assertEqual({e[0] for e in ls._candidates("dtm", 225000, 226000, 729000, 730000)},
+                             {"hes/ogl.tif"})
+            lidarscot.NC = True
+            self.assertEqual({e[0] for e in ls._candidates("dtm", 225000, 226000, 729000, 730000)},
+                             {"hes/ogl.tif", "hes/nc.tif"})
+        finally:
+            lidarscot.NC = old
+
+    def test_shipped_index_has_hes_licences(self):
+        idx = lidarscot.LidarScot(self.tmp.name, None)._index()
+        datasets = {e[2]: e[5] for e in idx}
+        self.assertEqual(datasets.get("hes-2017"), "OGL")
+        self.assertEqual(datasets.get("hes-2017sp3"), "OGL")
+        self.assertEqual(datasets.get("hes-2016"), "NC")
+        self.assertEqual(datasets.get("hes-2010s10"), "NC")
+
 
 if __name__ == "__main__":
     unittest.main()

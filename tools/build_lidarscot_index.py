@@ -46,6 +46,15 @@ DATASETS = [
     ("coastal", "lidar/coastal/coastal-2025-2026", 2026, "OGL", 0.5),
     ("outer-hebrides", "lidar/outer-hebrides/2019", 2019, "OGL", 0.25),
     ("orkney", "lidar/orkney-islands-council-23", 2023, "OGL", 0.5),
+    # Historic Environment Scotland (Rae Project): the 2017 and 2017-sp3 surveys are OGL v3; the
+    # 2010/2016/2016-17 Fugro/Blom surveys are Non-Commercial Government Licence, kept in the index
+    # but gated by BNE_LIDARSCOT_NC (off by default).
+    ("hes-2017", "lidar/hes/hes-2017", 2017, "OGL", 0.25),
+    ("hes-2017sp3", "lidar/hes/hes-2017sp3", 2017, "OGL", 0.5),
+    ("hes-2016", "lidar/hes/hes-2016", 2016, "NC", 0.25),
+    ("hes-2016-2017", "lidar/hes/hes-2016-2017", 2017, "NC", 0.25),
+    ("hes-2010", "lidar/hes/hes_2010", 2010, "NC", 0.25),
+    ("hes-2010s10", "lidar/hes/hes-2010s10", 2010, "NC", 0.5),
 ]
 
 

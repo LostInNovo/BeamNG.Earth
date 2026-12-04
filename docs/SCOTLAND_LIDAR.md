@@ -21,9 +21,10 @@ Indexed products:
 | `lidar/outer-hebrides/2019` | DTM, DSM (25 cm) | the settled areas, Outer Hebrides |
 | `lidar/orkney-islands-council-23` | DTM, DSM (0.5 m) | Orkney 2023 |
 
-Historic Environment Scotland's site surveys are deliberately not indexed: several are under the
-Non-Commercial Government Licence or site-specific terms. The phase-2 LAZ files are non-commercial too;
-the DTM/DSM used here are OGL v3.
+Historic Environment Scotland is indexed by dataset: the 2017 and 2017-sp3 surveys are Open Government
+Licence v3 and used by default; the 2010/2016/2016-17 Fugro/Blom surveys are under the Non-Commercial
+Government Licence, kept in the index but off unless `BNE_LIDARSCOT_NC=1`. The phase-2 LAZ files are
+non-commercial too; the DTM/DSM used here are OGL v3.
 
 ## Index
 
@@ -34,7 +35,7 @@ python tools/build_lidarscot_index.py
 ```
 
 It lists every DTM/DSM key with its product, dataset, resolution, year, licence and OS-grid box
-(22,299 entries, ~126 kB). Re-run it when the portal publishes a block (the national programme releases
+(23,814 entries, ~137 kB). Re-run it when the portal publishes a block (the national programme releases
 about every six months). `server/scotgrid.py` parses the OS grid tokens; `server/scotproj.py` converts
 WGS 84 to EPSG:27700 with the OSGB36 Helmert transform (checked against PROJ at five points; 2-5 m,
 because OSTN15 is not carried). The COG reader (`server/cog.py`) reads only the blocks under the points,
@@ -59,6 +60,7 @@ Switches:
 
 - `BNE_LIDARSCOT=off`: Mapterhorn only.
 - `BNE_SCOT_CANOPY=off`: the Meta / WRI canopy only.
+- `BNE_LIDARSCOT_NC=1`: include the non-commercial HES 2010/2016/2016-17 surveys (off by default).
 - `BNE_LIDARSCOT_INDEX=<path>` is not a switch; point `LidarScot`'s `index_path` at another index in code.
 
 ## Road heights
@@ -91,7 +93,11 @@ These were checked for this fork and are not adapters yet:
   terrain source at the resolution the road grading needs; deferred.
 - **EA / NRW / Northern Ireland LiDAR**: outside Scotland (and Northern Ireland is sparse), so not in
   this fork's focus.
-- **HES site surveys**: small, several non-commercial; excluded deliberately.
+- **HES site surveys**: the 2017 / 2017-sp3 surveys are integrated (OGL); the 2010/2016/2016-17 surveys
+  are non-commercial and gated (`BNE_LIDARSCOT_NC=1`).
+
+The decisions are machine-readable in `server/data/elevation_policy.json` and checked by
+`tests.test_elevation_policy`.
 
 The roadmap issue tracks these and the LAZ road/bridge-deck work:
 <https://github.com/LostInNovo/BeamNG.Earth/issues/1>.
@@ -101,6 +107,7 @@ The roadmap issue tracks these and the LAZ road/bridge-deck work:
 ```bash
 cd server && python -m unittest tests.test_lidarscot -v
 cd server && python -m unittest tests.test_roadz_scot -v
+cd server && python -m unittest tests.test_elevation_policy -v
 cd server && BNE_LIVE_LIDAR=1 python -m unittest tests.test_lidarscot_live tests.test_roadz_scot_live -v
 ```
 
