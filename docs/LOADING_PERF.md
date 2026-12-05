@@ -156,6 +156,10 @@ powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the 
   none when two fit). Each extra is still the pool's biggest process estimate, conservatively.
 - **Fast pre-cache thread count** (`areas.FAST_THREADS`) comes from `BNGE_PRECACHE_THREADS` (the launchers' own
   setting) instead of a fixed 24, so a 14-core budget runs 14 steps, not 24.
+- **Far gate fetch outside the slot** (`earthd.Server.make_tile`): an anchor far tile's photo tiles are fetched
+  before `far_gate` is taken. A missing photo used to be downloaded inside the gate and held one of the three
+  driving slots for the whole download; the tile's own fetch then hits the imagery cache. Global tiles keep their
+  Mercator-frame fetch in the worker.
 
 ## Cold vs warm stress test
 

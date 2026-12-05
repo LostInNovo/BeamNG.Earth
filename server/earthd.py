@@ -7097,6 +7097,18 @@ class Server:
 
     def make_tile(self, anchor, tile, prev=None):
         urgencymod.wait_turn()          # (a block the game waits for first: urgency.py)
+        # (the photo tiles before the build slot: a missing one was fetched inside the slot and held one of the
+        # three driving slots for the whole download; the imagery cache then makes _make_tile's own fetch a hit.
+        # Global tiles fetch in their own Mercator frame in the worker and are left as they are.)
+        if prev is None and self.imagery is not None and not isinstance(tile, farfield.GTile):
+            try:
+                node = tile.base if isinstance(tile, farfield.Piece) else tile
+                x0, y0, _, _ = node.bbox
+                px = self.tile_tex_px(anchor, tile)
+                self.imagery.fetch_needed(anchor.frame, *imagerymod.gutter_square(x0, y0, node.size, px), px,
+                                          gutter=True)
+            except Exception:
+                pass
         with self.far_gate:
             return self._make_tile(anchor, tile, prev)
 
