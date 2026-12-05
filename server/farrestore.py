@@ -34,10 +34,14 @@ NATIVE = 270
 # update the kept shapes' L-1 grid changed, so every restore rejected them, while keep() skipped storing the new
 # shape because the stale key existed: the far field was rebuilt at every anchor for ever. The kind bump makes the
 # stale items invisible; the rebuilt ones are current. A proper key would include the grid shape.)
-KIND = "farfin2"
+KIND = "farfin3"
+# (2: the key held the texture size and the material name's length, but not the LOD grid shape. After the game's
+# update the kept shapes' L-1 grid changed, so every restore rejected them. 3: farfin2 was stored without its
+# tex.dds/mask.dds sides because revisit.SIDE_KINDS still named farfin; those shapes can never restore, so the kind
+# bump makes them invisible and the rebuilt ones carry their sides.)
 # (this module's code serves this kind alone: revisit.kind_closures. A far-restore format change must not make the
 # roads and their plans a first visit again)
-REVISIT_KINDS = ("farfin2",)
+REVISIT_KINDS = ("farfin3",)
 ON = os.environ.get("BNGE_FAR_RESTORE", "on") != "off"
 RESTORE_THREADS = max(1, min(4, (os.cpu_count() or 2) // 2))
 CHUNK = 96              # tiles a native call puts back (the nearest first: the game gets them as each chunk is done)

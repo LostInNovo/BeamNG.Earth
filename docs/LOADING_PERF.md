@@ -30,9 +30,9 @@ the next anchor restores instead of regenerating. The proper follow-up is to put
 **The `farfin2` bump alone was not enough (2026-12-05):** `revisit.SIDE_KINDS` still held `farfin`, so every kept
 `farfin2` shape was stored without its `tex.dds`/`mask.dds` sides; `farrestore.locate` found the shape but no
 texture and the restore failed (`0 of 32 tiles ... not kept: {'L-1 shape': 32}`). The far field rebuilt at every
-anchor and the lookup could stall for 84 s under memory pressure. `farfin2` is now in `SIDE_KINDS`. A rebuilt tile
-also always replaces its kept shape now (`blockworker._keep_fin`): skipping the store when the key existed is what
-kept a rejected shape for ever.
+anchor and the lookup could stall for 84 s under memory pressure. The kind is now `farfin3`, in `SIDE_KINDS`; a
+rebuilt tile also always replaces its kept shape (`blockworker._keep_fin`): skipping the store when the key existed
+is what kept a rejected shape for ever.
 
 ## 2. The far field was 537 tiles
 
@@ -64,8 +64,8 @@ inputs", so roads, plans and far shapes were rebuilt on the next load.
 `revisit.kind_closures()` now fingerprints each cached kind from the modules that name it (`revisit.key("roads", ...)`)
 and their imports. A module can declare `REVISIT_KINDS = (...)` when it serves only some kinds:
 
-- `farrestore.py` serves `farfin2` (the far tiles' restore shapes)
-- `farfield.py` serves the far kinds (`far`, `fargeo`, `bldfar`, `bldsky`, `brfar`, `farfin2`)
+- `farrestore.py` serves `farfin3` (the far tiles' restore shapes)
+- `farfield.py` serves the far kinds (`far`, `fargeo`, `bldfar`, `bldsky`, `brfar`, `farfin3`)
 
 So a far-only edit moves the far items' keys alone; the roads, their plans and the cell facts stay warm. `tools/
 build_app.py` writes `REVISIT_IDS` (one fingerprint a kind) so the built exe gets the same behaviour. Do the code
@@ -121,7 +121,7 @@ python tools/ad_stress.py --from 56.060377,-4.739258 --via 56.030253,-4.668162 \
 
 - **cold**: teleport to `--from`, wait for `far.done`, drive at 30 m/s (67 mph) for 90 s, sampling 1 s.
 - **via**: teleport elsewhere to evict the first anchor from memory.
-- **warm**: teleport back to `--from` and drive again; the `farfin2` restore should make the load much shorter.
+- **warm**: teleport back to `--from` and drive again; the `farfin3` restore should make the load much shorter.
 
 `tools/ad_exp.py` is the same idea for one run (parked / legal / fast speed). Both write `samples.jsonl` and
 `summary.json`; the summary has load seconds, FPS, p95/p99, frames over 33/50/100 ms, miles, hitch causes and the

@@ -230,10 +230,10 @@ class KindCodeTest(unittest.TestCase):
         kc = revisit.kind_closures(os.path.dirname(os.path.abspath(revisit.__file__)))
         self.assertIn("roads", kc)
         self.assertIn("far", kc)
-        self.assertIn("farfin2", kc)
+        self.assertIn("farfin3", kc)
         self.assertNotIn("farrestore.py", kc["roads"])
         self.assertNotIn("farfield.py", kc["roads"])
-        self.assertIn("farrestore.py", kc["farfin2"])
+        self.assertIn("farrestore.py", kc["farfin3"])
         self.assertIn("farfield.py", kc["far"])
 
     def test_a_far_only_edit_moves_the_far_fingerprint_alone(self):
