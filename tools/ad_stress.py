@@ -34,7 +34,9 @@ def status():
             "local s=beamngEarth_core and beamngEarth_core._state and beamngEarth_core._state(); "
             "if not s then return '{}' end "
             "local far=s.loadProgress and s.loadProgress.far; local st=tostring(s.status or ''); "
-            "local done=(far and far[2] and far[2] > 0 and far[1] >= 0.9*far[2]) or not st:lower():find('loading'); "
+            "local rd=s.loadProgress and s.loadProgress.roads; "
+            "local done=(((far and far[2] and far[2] > 0 and far[1] >= 0.9*far[2]) or not far) "
+            "and ((not rd) or rd[2] == 0 or rd[1] >= 0.9*rd[2])) or not st:lower():find('loading'); "
             "return jsonEncode({done=done, status=st, backlog=tonumber(s.serverBacklog) or 0, far=far, "
             "roads=s.loadProgress and s.loadProgress.roads or nil, "
             "trees=s.loadProgress and s.loadProgress.trees or nil})"))
@@ -56,7 +58,7 @@ def wait_level(timeout=300):
     return None
 
 
-def wait_far(timeout=420):
+def wait_far(timeout=600):
     t0 = time.time()
     st = status()
     while time.time() - t0 < timeout:
