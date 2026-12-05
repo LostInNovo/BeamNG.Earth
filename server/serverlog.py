@@ -146,6 +146,10 @@ def configure(level, capacity=CAPACITY):
         if _active is not None:
             return
         logging.basicConfig(level=level, format=FORMAT)
+        # (a verbose server otherwise drowns in Pillow's per-tag TIFF DEBUG: thousands of records while DEM files
+        # open, filling the queue so our own DEBUG lines are dropped; third-party readers stay at INFO)
+        for noisy in ("PIL", "urllib3", "asyncio"):
+            logging.getLogger(noisy).setLevel(max(level, logging.INFO))
         root = logging.getLogger()
         handler = _Handler(root.handlers, capacity)
         root.handlers = [handler]

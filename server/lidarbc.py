@@ -23,6 +23,7 @@ import logging
 import math
 import os
 import threading
+import time
 from collections import OrderedDict
 
 import numpy as np
@@ -218,13 +219,31 @@ def canopy(dem, dsm, lat, lon, files=None):
     return despike(h, ok), ok
 
 
+_GPU_DESPIKE_FAILED = False
+
+
 def despike(h, ok, spike_m=SPIKE_M, cap_m=TREE_CAP_M):
     """Canopy heights with lone spikes taken down to their 3 x 3 neighbourhood's median: a surface pixel over a cliff
     edge or a wire minus the ground beside it (Elk Falls' canyon read 105 m, 2026-10-23). Above cap_m (taller than any
-    tree measured on the coast: the Carmanah Giant, ~95 m) also to the median. Grids only (2-D); pure."""
+    tree measured on the coast: the Carmanah Giant, ~95 m) also to the median. Grids only (2-D); pure.
+
+    On the GPU where there is one (earthfast dem_despike_gpu, gpu.rs: the same rule, bit-identical, ~100-1000x the
+    CPU loop for a cell's grid); its CPU kernel otherwise."""
+    global _GPU_DESPIKE_FAILED
     if h.ndim != 2 or min(h.shape) < 3:
         return np.minimum(h, cap_m)
     fast.require(565, "LidarBC canopy filter")
+    kernel = getattr(fast._ef, "dem_despike_gpu", None) if fast._ef is not None else None
+    if kernel is not None and h.dtype == np.float32 and not _GPU_DESPIKE_FAILED and fast.gpu_now("despike"):
+        t0, c0 = time.perf_counter(), time.thread_time()
+        try:
+            out = kernel(np.ascontiguousarray(h), np.ascontiguousarray(ok), float(spike_m), float(cap_m))
+            fast.gpu_note("despike", time.perf_counter() - t0, time.thread_time() - c0)
+            return out
+        except Exception as e:      # (no device, a driver failure: the CPU from now on)
+            _GPU_DESPIKE_FAILED = True
+            fast.gpu_fallback("despike", "failed")
+            log.warning("lidarbc: GPU canopy filter failed (%s); the CPU from now on", e)
     return fast._ef.dem_despike(h if h.dtype == np.float32 else np.asarray(h, np.float64), ok, spike_m, cap_m)
 
 

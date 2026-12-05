@@ -654,6 +654,29 @@ fn bc7_encode_gpu<'py>(py: Python<'py>, imgs: Vec<PyReadonlyArray3<'py, u8>>) ->
     Ok(out.iter().map(|b| PyBytes::new(py, b)).collect())
 }
 
+/// The canopy despike filter on the GPU (gpu.rs dem_despike): heights (ht, w) float32 and ok (ht, w) bool, a lone
+/// spike or anything above cap put to its valid 3 x 3 neighbourhood's median, exactly as regionaldem.rs' dem_despike.
+/// RuntimeError: no GPU or it failed (the caller keeps the CPU path).
+#[pyfunction]
+fn dem_despike_gpu<'py>(py: Python<'py>, heights: PyReadonlyArray2<'py, f32>, ok: PyReadonlyArray2<'py, bool>,
+                        spike: f64, cap: f64) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let a = heights.as_array();
+    let (ht, w) = (a.shape()[0], a.shape()[1]);
+    let o = ok.as_array();
+    if o.dim() != (ht, w) {
+        return Err(pyo3::exceptions::PyValueError::new_err("dem_despike_gpu: ok must match heights"));
+    }
+    let hs: Vec<f32> = a.iter().copied().collect();
+    let oks: Vec<u32> = o.iter().map(|&b| b as u32).collect();
+    let out = py.detach(|| {
+        let g = gpu::get().ok_or_else(|| "no GPU".to_string())?;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            gpu::dem_despike(g, &hs, &oks, ht, w, spike as f32, cap as f32)
+        })).unwrap_or_else(|_| Err("the GPU kernel panicked".to_string()))
+    }).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+    Ok(numpy::ndarray::Array2::from_shape_vec((ht, w), out).unwrap().into_pyarray(py))
+}
+
 /// roads._crossings: (part index, arc m along it, x, y) where a ground road crosses a deck part. Parts and ground
 /// lines are polylines one after another (pts (n, 2), starts (L + 1,), the last: n); per part, per ground line whose
 /// box meets the part's, per ground segment in order, the part's segments in order: numpy's float64 arithmetic of the
@@ -6760,6 +6783,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(junctionsnap::snap_junctions, m)?)?;
     m.add_function(wrap_pyfunction!(junctionsnap::hold_junction_corridors, m)?)?;
     m.add_function(wrap_pyfunction!(bc7_encode_gpu, m)?)?;
+    m.add_function(wrap_pyfunction!(dem_despike_gpu, m)?)?;
     m.add_function(wrap_pyfunction!(tunnelcover::tunnel_cover_roads, m)?)?;
     m.add_function(wrap_pyfunction!(tunnelcover::tunnel_cover_roads_over, m)?)?;
     m.add_function(wrap_pyfunction!(tunnelchain::tunnel_chain_nodes, m)?)?;

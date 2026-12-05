@@ -1127,6 +1127,181 @@ fn bc7(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+// --- dem_despike -------------------------------------------------------------------------------------------------
+// The canopy filter (lidarbc.despike / LidarScot.canopy): per pixel the median of the valid 3 x 3 neighbourhood, a
+// lone spike or anything above the tree cap put down to it (the same rule as regionaldem.rs' dem_despike, float32).
+// The CPU kernel was 0.3 s for a 2048 x 2048 cell and 1.2 s at 4096 x 4096; the GPU does the same work in ~1-2 ms
+// (RTX 3060 Ti, 2026-12-04), so a cell's canopy no longer spends a visible part of its build in this loop.
+
+struct DespikePipe {
+    layout: wgpu::BindGroupLayout,
+    pipe: wgpu::ComputePipeline,
+}
+
+static DESPIKE: OnceLock<DespikePipe> = OnceLock::new();
+
+fn despike_pipe(gpu: &Gpu) -> &'static DespikePipe {
+    DESPIKE.get_or_init(|| {
+        let d = &gpu.device;
+        let entry = |b: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding: b, visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None,
+        };
+        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("despike"),
+            entries: &[entry(0, wgpu::BufferBindingType::Storage { read_only: true }),
+                       entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                       entry(2, wgpu::BufferBindingType::Storage { read_only: false }),
+                       entry(3, wgpu::BufferBindingType::Uniform)],
+        });
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("despike"), source: wgpu::ShaderSource::Wgsl(DESPIKE_WGSL.into()),
+        });
+        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None, bind_group_layouts: &[&layout], push_constant_ranges: &[],
+        });
+        let pipe = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("despike"), layout: Some(&pl), module: &module, entry_point: Some("despike"),
+            compilation_options: Default::default(), cache: None,
+        });
+        DespikePipe { layout, pipe }
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct DespikeParams {
+    w: u32,
+    h: u32,
+    spike: f32,
+    cap: f32,
+}
+
+/// Canopy heights h (w x ht, float32) with lone spikes and anything above cap put to their 3 x 3 median where ok
+/// (one u32 per pixel, 0 invalid), as regionaldem.rs' dem_despike does. Bit-identical to it (the same float32
+/// arithmetic and sorting) and ~100-1000x the speed of the CPU loop for a cell's grid.
+/// The despike buffers kept between calls (a cell's bands are the same size every time): four allocations of a
+/// 4096 x 4096 grid each call were ~0.6 s of the first version's wall time, most of the GPU's advantage.
+struct DespikeBufs {
+    n: usize,
+    hb: wgpu::Buffer,
+    ob: wgpu::Buffer,
+    outb: wgpu::Buffer,
+    ub: wgpu::Buffer,
+    rb: wgpu::Buffer,
+    bg: wgpu::BindGroup,
+    last: Instant,
+}
+
+static DESPIKE_BUFS: Mutex<Option<DespikeBufs>> = Mutex::new(None);
+
+impl DespikeBufs {
+    fn new(d: &wgpu::Device, p: &DespikePipe, n: usize) -> DespikeBufs {
+        let bytes = (n * 4) as u64;
+        let mk = |label: &str, size: u64, usage: wgpu::BufferUsages| d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), size, usage, mapped_at_creation: false,
+        });
+        let hb = mk("heights", bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let ob = mk("ok", bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        let outb = mk("out", bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let ub = mk("despike params", 16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let rb = mk("despike rb", bytes, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None, layout: &p.layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: hb.as_entire_binding() },
+                       wgpu::BindGroupEntry { binding: 1, resource: ob.as_entire_binding() },
+                       wgpu::BindGroupEntry { binding: 2, resource: outb.as_entire_binding() },
+                       wgpu::BindGroupEntry { binding: 3, resource: ub.as_entire_binding() }],
+        });
+        DespikeBufs { n, hb, ob, outb, ub, rb, bg, last: Instant::now() }
+    }
+}
+
+pub fn dem_despike(gpu: &Gpu, h: &[f32], ok: &[u32], ht: usize, w: usize, spike: f32, cap: f32)
+                   -> Result<Vec<f32>, String> {
+    let n = ht * w;
+    if n == 0 || h.len() != n || ok.len() != n {
+        return Err("dem_despike: bad grid".into());
+    }
+    let p = despike_pipe(gpu);
+    let mut guard = DESPIKE_BUFS.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.as_ref().is_some_and(|b| b.n == n) {
+        *guard = None;                          // (the old ones let go first)
+        *guard = Some(DespikeBufs::new(&gpu.device, p, n));
+    }
+    let b = guard.as_mut().unwrap();
+    b.last = Instant::now();
+    let bytes = (n * 4) as u64;
+    let r = accounted("despike", |st| {
+        gpu.queue.write_buffer(&b.hb, 0, bytemuck::cast_slice(h));
+        gpu.queue.write_buffer(&b.ob, 0, bytemuck::cast_slice(ok));
+        gpu.queue.write_buffer(&b.ub, 0, bytemuck::bytes_of(&DespikeParams {
+            w: w as u32, h: ht as u32, spike, cap,
+        }));
+        st.up_bytes += bytes * 2 + 16;
+        let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes: None });
+            pass.set_pipeline(&p.pipe);
+            pass.set_bind_group(0, &b.bg, &[]);
+            pass.dispatch_workgroups((w as u32).div_ceil(16), (ht as u32).div_ceil(16), 1);
+        }
+        enc.copy_buffer_to_buffer(&b.outb, 0, &b.rb, 0, bytes);
+        submit_wait(gpu, enc, st)?;             // (one submission: the dispatch and the copy after it)
+        read_back(gpu, &b.rb, bytes, st, |all| bytemuck::cast_slice::<u8, f32>(all).to_vec())
+    });
+    if r.is_err() {
+        *guard = None;                          // (a failed call's buffers may be left mapped: made again)
+    }
+    r
+}
+
+// (WGSL has no isNan / isFinite in wgpu 25's naga: z == z is false for NaN, and |x| <= MAX is false for an infinity)
+const DESPIKE_WGSL: &str = r#"
+struct P { w: u32, h: u32, spike: f32, cap: f32 };
+@group(0) @binding(0) var<storage, read> hs: array<f32>;
+@group(0) @binding(1) var<storage, read> ok: array<u32>;
+@group(0) @binding(2) var<storage, read_write> outb: array<f32>;
+@group(0) @binding(3) var<uniform> p: P;
+
+@compute @workgroup_size(16, 16)
+fn despike(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let c = gid.x;
+  let r = gid.y;
+  if (c >= p.w || r >= p.h) { return; }
+  var v: array<f32, 9>;
+  var n: u32 = 0u;
+  for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+    for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+      let rr = clamp(i32(r) + dy, 0, i32(p.h) - 1);
+      let cc = clamp(i32(c) + dx, 0, i32(p.w) - 1);
+      let k = u32(rr) * p.w + u32(cc);
+      let z = hs[k];
+      if (ok[k] != 0u && (z == z)) { v[n] = z; n = n + 1u; }
+    }
+  }
+  for (var i: u32 = 1u; i < n; i = i + 1u) {
+    let x = v[i];
+    var j = i;
+    loop {
+      if (j == 0u) { break; }
+      if (v[j - 1u] <= x) { break; }
+      v[j] = v[j - 1u];
+      j = j - 1u;
+    }
+    v[j] = x;
+  }
+  let idx = r * p.w + c;
+  let z = hs[idx];
+  var med = z;
+  if (n > 0u) {
+    if (n % 2u == 1u) { med = v[n / 2u]; } else { med = (v[n / 2u - 1u] + v[n / 2u]) * 0.5; }
+    if (!(med == med) || abs(med) > 3.402823e38) { med = z; }
+  }
+  if (z - med > p.spike || z > p.cap) { outb[idx] = min(med, p.cap); } else { outb[idx] = z; }
+}
+"#;
+
 
 #[cfg(test)]
 mod tests {

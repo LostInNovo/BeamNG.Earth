@@ -272,5 +272,40 @@ class LogTest(unittest.TestCase):
         self.assertIn("describe", EF.gpu_info())
 
 
+@unittest.skipUnless(HAVE and getattr(EF, "dem_despike_gpu", None) is not None,
+                     "the module has no GPU canopy filter (rebuild earthfast)")
+class DespikeTest(unittest.TestCase):
+    """lidarbc.despike's GPU kernel is the CPU kernel's own rule (regionaldem.rs dem_despike) in the same float32:
+    the same output for spikes, towers, invalid cells and NaNs, and the same on the GPU every call."""
+
+    def test_gpu_is_the_cpu_rule(self):
+        import lidarbc
+        rng = np.random.default_rng(7)
+        h = (rng.random((256, 300)) * 30).astype(np.float32)
+        h[h > 29.5] = 120.0                       # towers over the cap
+        h[::31, ::29] += 40.0                     # lone spikes
+        ok = rng.random(h.shape) > 0.05
+        h[~ok] = np.nan                           # invalid cells
+        cpu = EF.dem_despike(h, ok, lidarbc.SPIKE_M, lidarbc.TREE_CAP_M)
+        gpu = EF.dem_despike_gpu(h, ok, lidarbc.SPIKE_M, lidarbc.TREE_CAP_M)
+        np.testing.assert_array_equal(gpu, cpu)   # NaNs in the same places
+
+    def test_despike_prefers_the_gpu_and_falls_back(self):
+        import lidarbc
+        rng = np.random.default_rng(3)
+        h = (rng.random((64, 64)) * 30).astype(np.float32)
+        ok = np.ones(h.shape, bool)
+        old = lidarbc._GPU_DESPIKE_FAILED
+        try:
+            lidarbc._GPU_DESPIKE_FAILED = False
+            got = lidarbc.despike(h, ok)
+            np.testing.assert_array_equal(got, EF.dem_despike(h, ok, lidarbc.SPIKE_M, lidarbc.TREE_CAP_M))
+            lidarbc._GPU_DESPIKE_FAILED = True    # (a driver failure: the CPU from then on)
+            got = lidarbc.despike(h, ok)
+            np.testing.assert_array_equal(got, EF.dem_despike(h, ok, lidarbc.SPIKE_M, lidarbc.TREE_CAP_M))
+        finally:
+            lidarbc._GPU_DESPIKE_FAILED = old
+
+
 if __name__ == "__main__":
     unittest.main()
