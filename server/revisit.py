@@ -330,7 +330,7 @@ _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b|im
 # (`KINDS = ("far", ...)`): such a module is left out of every other kind's code fingerprint, so a far-only edit
 # (a far tile's restore format, its builder) does not make the roads and their plans a first visit again.
 _KIND_CALL = re.compile(r"""revisit\.(?:key|format_key|load|has|locate)\(\s*["']([a-z0-9_]+)["']""")
-_KINDS_DECL = re.compile(r"^[ \t]*KINDS\s*=\s*\(([^)]*)\)", re.M)
+_KINDS_DECL = re.compile(r"^[ \t]*REVISIT_KINDS\s*=\s*\(([^)]*)\)", re.M)
 _QUOTED = re.compile(r"""["']([a-z0-9_]+)["']""")
 
 
@@ -379,14 +379,18 @@ def _imported(src):
 
 
 _kind_sources = {}
+_kind_lock = threading.Lock()
 
 
 def kind_closures(here):
     """{kind: [file names]}: the code each cached kind depends on. The modules that name the kind (revisit.key's
-    literal) and every module they import, but a module that declares `KINDS = (...)` serves only those kinds and is
-    left out of the others (farrestore: the far tiles' restore format; farfield: the far tiles' builder). So editing a
-    far-only module changes the far items' keys alone: the roads, their plans and the cell facts stay warm. A kind
-    with no producer in the tree falls back to source_closure (the whole tree: never wrongly warm)."""
+    literal) and every module they import, but a module that declares `REVISIT_KINDS = (...)` serves only those kinds
+    and is left out of the others (farrestore: the far tiles' restore format; farfield: the far tiles' builder). So
+    editing a far-only module changes the far items' keys alone: the roads, their plans and the cell facts stay warm.
+    A kind with no producer in the tree falls back to source_closure (the whole tree: never wrongly warm).
+
+    REVISIT_KINDS is the marker, not KINDS: other modules have their own KINDS (netfetch's job priorities,
+    signstream's sign kinds) and must keep all their code in every kind's fingerprint."""
     key = os.path.abspath(here)
     got = _kind_sources.get(key)
     if got is not None:
@@ -425,7 +429,8 @@ def kind_closures(here):
                 todo.append(n)
         seen.add("revisit")
         out[kind] = sorted(f"{m}.py" for m in seen)
-    _kind_sources[key] = out
+    with _kind_lock:
+        _kind_sources[key] = out
     return out
 
 
@@ -835,16 +840,20 @@ def code_key(kind=None):
             _code.append(h.hexdigest()[:16])
         if kind is None:
             return _code[0]
-        got = _kind_code.get(kind)
+        base = _code[0]
+        got = _kind_code.get((base, kind))
         if got is None:
             here = os.path.dirname(os.path.abspath(__file__))
             h = hashlib.sha1()
             ids = None
-            try:
-                with open(os.path.join(here, "REVISIT_IDS"), encoding="utf-8") as f:
-                    ids = json.load(f)
-            except (OSError, ValueError):
-                pass
+            # (a dev tree with sources beside it must never trust a build-time fingerprint: the same guard as the
+            # global branch above)
+            if not any(n.endswith(".py") for n in os.listdir(here)):
+                try:
+                    with open(os.path.join(here, "REVISIT_IDS"), encoding="utf-8") as f:
+                        ids = json.load(f)
+                except (OSError, ValueError):
+                    pass
             if isinstance(ids, dict) and isinstance(ids.get(kind), str):
                 h.update(f"kind:{kind}\0{ids[kind]}".encode())
             else:
@@ -861,7 +870,7 @@ def code_key(kind=None):
                 h.update(f"square={heightmap.SQUARE:g}".encode())
             if SIM_BUMP:
                 h.update(f"sim={SIM_BUMP}".encode())
-            got = _kind_code[kind] = h.hexdigest()[:16]
+            got = _kind_code[(base, kind)] = h.hexdigest()[:16]
         return got
 
 
@@ -975,6 +984,21 @@ def format_key(kind, fmt, *parts):
     return hashlib.sha1(repr((kind, format_marker(kind, fmt), parts)).encode()).hexdigest()
 
 
+def known_kinds(here):
+    """The cached kinds this install has code for: kind_closures in a dev tree; a packaged app's REVISIT_IDS keys
+    (there are no .py sources beside revisit.py there). [] when neither is present (the caller falls back)."""
+    kinds = set(kind_closures(here))
+    if not kinds:
+        try:
+            with open(os.path.join(here, "REVISIT_IDS"), encoding="utf-8") as f:
+                got = json.load(f)
+            if isinstance(got, dict):
+                kinds = {k for k in got if isinstance(k, str)}
+        except (OSError, ValueError):
+            pass
+    return sorted(kinds)
+
+
 def current_codes():
     """The sidecar code values of items this server reads: its code_key and the format markers (the plans' always:
     they are stored by the road processes, the map's cache view asks in the main one). The per-kind codes too: a
@@ -982,8 +1006,7 @@ def current_codes():
     import plancache
     format_marker("plans", plancache.plans_format())
     here = os.path.dirname(os.path.abspath(__file__))
-    kinds = kind_closures(here)
-    return {code_key(), *(code_key(k) for k in kinds), *_formats.values()}
+    return {code_key(), *(code_key(k) for k in known_kinds(here)), *_formats.values()}
 
 
 # ---- the older versions shown while the current one is built (2026-11-13) ---------------------------------------------
@@ -1089,14 +1112,18 @@ def mod_version():
 
 
 def generation():
-    """This process's generation: the key parts an update or a format bump changes ("code": code_key, "block": the
-    terrain blocks' code id, "plans": the plans' and facts' formats), the build switches (items made with other
-    switches are other content, never a stand-in), what it takes to read its items ("read") and its id."""
+    """This process's generation: the key parts an update or a format bump changes ("code": code_key, "kind_code": one
+    per cached kind, "block": the terrain blocks' code id, "plans": the plans' and facts' formats), the build switches
+    (items made with other switches are other content, never a stand-in), what it takes to read its items ("read") and
+    its id."""
     import blockcache
     import plancache
-    g = {"code": code_key(), "block": blockcache._code_id(), "plans": plancache.plans_format(),
-         "switches": switches_key(), "read": dict(READ_FORMAT, mod=mod_version())}
-    g["id"] = hashlib.sha1(repr((g["code"], g["block"], g["plans"])).encode()).hexdigest()[:16]
+    here = os.path.dirname(os.path.abspath(__file__))
+    kind_code = {k: code_key(k) for k in known_kinds(here)}
+    g = {"code": code_key(), "kind_code": kind_code, "block": blockcache._code_id(),
+         "plans": plancache.plans_format(), "switches": switches_key(),
+         "read": dict(READ_FORMAT, mod=mod_version())}
+    g["id"] = hashlib.sha1(repr((g["code"], g["kind_code"], g["block"], g["plans"])).encode()).hexdigest()[:16]
     return g
 
 
@@ -1116,6 +1143,8 @@ def _read_gens(cache_dir):
             got = json.load(f)
         return [g for g in got if isinstance(g, dict)
                 and all(isinstance(g.get(n), str) for n in ("id", "code", "block", "plans", "switches"))
+                and isinstance(g.get("kind_code", {}), dict)
+                and all(isinstance(v, str) for v in (g.get("kind_code") or {}).values())
                 and isinstance(g.get("t"), (int, float)) and isinstance(g.get("read"), dict)]
     except (OSError, ValueError, TypeError):
         return []
@@ -1176,7 +1205,8 @@ def _mapped(parts, gid):
 
 
 def _alias(kind, k, parts, gens):
-    alts = [(g["id"], _key(kind, g["code"], _mapped(parts, g["id"]))) for g in gens if readable(g, kind)]
+    alts = [(g["id"], _key(kind, (g.get("kind_code") or {}).get(kind) or g["code"],
+                            _mapped(parts, g["id"]))) for g in gens if readable(g, kind)]
     with _lock:
         _alts.pop(k, None)
         _alts[k] = alts
@@ -1262,7 +1292,7 @@ def _note(cache_dir, kind, k, wh, code=None):
     """One sidecar line for item k (never raises)."""
     try:
         lat, lon, s, w, n, e, settings = wh
-        line = (f"{code or code_key()}\t{settings}\t{kind}\t{k}\t{lat:.7f}\t{lon:.7f}\t{s:.6f}\t{w:.6f}\t{n:.6f}\t{e:.6f}\n")
+        line = (f"{code or code_key(kind)}\t{settings}\t{kind}\t{k}\t{lat:.7f}\t{lon:.7f}\t{s:.6f}\t{w:.6f}\t{n:.6f}\t{e:.6f}\n")
         d = os.path.join(cache_dir, SUBDIR, WHERE_DIR)
         path = os.path.join(d, f"{os.getpid()}_{_START}.tsv")
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)

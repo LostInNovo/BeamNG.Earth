@@ -1628,7 +1628,8 @@ FAR_MAX_LEVEL = 1
 FAR_STRENGTH = {-2: 1.0, -1: 1.0, 0: 1.0, 1: 1.0}
 FADE_NEAR_M = 1.0               # a mip texel this fine or finer: all forest floor (the block's: ~1 m at its far side)
 FADE_FAR_M = 2.0                # ... this coarse or coarser: the canopy's colour (the plain photo's L2 on: 2 m)
-FAR_SQ_MAX = 32
+FAR_SQ_MAX = 96                 # (32 evicted a square before its neighbours at the next level reused it: each far
+                                # field re-rendered the forest floor and canopy; ~70-100 MB a worker at 96)
 FAR_RETRY_S = 60.0
 _far_sq = {}                    # key -> (time, complete, rgb (n, n, 3), used, pending markers)
 _far_lock = threading.Lock()

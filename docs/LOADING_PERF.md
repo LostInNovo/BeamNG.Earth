@@ -47,17 +47,60 @@ for 537 tiles and could take minutes under memory pressure. The fixed launchers 
 - With 20 processes a 10 GB budget gives ~640 MB per worker; far workers using 1-1.3 GB are shed or replaced, so
   fewer, larger workers are better than many small ones.
 
-## 4. Code updates invalidate the pre-cache
+## 4. Code updates invalidate the pre-cache (now per kind)
 
-The revisit cache's signature includes the server modules' code hash. Any edit to `server/*.py` (even a comment in
-one module) makes every previously done area “done with other cache formats or plan inputs”, so roads, plans and
-far shapes are rebuilt on the next load. The a14 world pass is the fast way to redo that on the final build:
+The revisit cache's signature includes the server modules' code hash. It used to be one global hash: any edit to
+`server/*.py` (even a comment in one module) made every previously done area "done with other cache formats or plan
+inputs", so roads, plans and far shapes were rebuilt on the next load.
 
-```text
-close the game, run Run built exe (Pre-cache FAST, GPU fix).bat, then Pre-cache → Fast + Build world 0.4 km
+`revisit.kind_closures()` now fingerprints each cached kind from the modules that name it (`revisit.key("roads", ...)`)
+and their imports. A module can declare `REVISIT_KINDS = (...)` when it serves only some kinds:
+
+- `farrestore.py` serves `farfin2` (the far tiles' restore shapes)
+- `farfield.py` serves the far kinds (`far`, `fargeo`, `bldfar`, `bldsky`, `brfar`, `farfin2`)
+
+So a far-only edit moves the far items' keys alone; the roads, their plans and the cell facts stay warm. `tools/
+build_app.py` writes `REVISIT_IDS` (one fingerprint a kind) so the built exe gets the same behaviour. Do the code
+edits first, then the pre-cache: one rebuild, not one per experiment.
+
+Note: a packaged app with no `.py` beside it reads `REVISIT_IDS`; a dev tree always hashes the live sources, so a
+stale build-time fingerprint beside the sources can never make an edited kind wrongly warm.
+
+## 5. The menu stayed over a level started from Lua
+
+`core_levels.startLevel` leaves the stock main menu up (the level runs behind it, and its UI pause holds streaming).
+`tools/mcp.py:quiet_ui()` now navigates to the `play` route (`ui_router.navigate('play')`, the old
+`guihooks ChangeState` without it) as well as closing the BeamNG.Earth welcome page. Every harness calls it.
+
+## 6. High-speed place-to-place stress at 140 km/h
+
+`tools/stress_fast.py` teleports/waits for the world, then repeatedly picks the straightest loaded road 0.7-2.2 km
+ahead (Dijkstra on the game navgraph, chord deviation <= 60 m, fastest limit), sets it as the GPS destination and
+drives at a fixed speed with the bridge slow-down and soft drag off (we measure streaming, not the guards). It
+retargets as new blocks load, writes `samples.jsonl` / `summary.json`, and screenshots every 45 s:
+
+```bash
+python tools/stress_fast.py --out C:\Users\Novo\Downloads\BeamNGearth\stress_fast --minutes 8 --kmh 140
 ```
 
-Do the code edits first, then the pre-cache: one rebuild, not one per experiment.
+The summary reports fps, p95/p99, frames over 50/100 ms, average/peak km/h, peak backlog and the road lead
+(`lead_road_p10_m`: how far ahead the road tiles were ready; 0 means no road under the car at that poll).
+
+Cold A14/M9 evidence: the first cold road geotiles dominate, not the far field. On the M9 at 56.14,-3.92 the first
+geotile took 392.5 s (powerlines 199.5 s, items 88.1 s, build_tile 67.4 s): a cold motorway block is hours of
+powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the drive load the next blocks.
+
+## 7. Other loading speed-ups in this pass
+
+- **Graded far tiles**: the graded cap was sized from the whole far pool (`workers * GRADED_SHARE`), so on a big
+  machine it reserved 5 slots of the 3 that may actually run while driving; graded tiles wait 6-25 s on map data.
+  It now sizes from `min(workers, far_limit())`.
+- **Generated-ground memo**: `genground.FAR_SQ_MAX` 32 -> 96. One 1024 m square feeds many adjacent far tiles; at 32
+  a cold field re-rendered the forest floor/canopy for its neighbours (~70-100 MB a worker at 96).
+- **Fast pre-cache pool**: sized from `BNGE_SERVER_CORES` (the assigned budget) rather than the logical CPU count;
+  on SMT or a pinned set the old size oversubscribed every world-phase road geotile.
+- **Windows autodrive harness**: `tools/autodrive_perf.py` no longer crashes on `/proc` (the CPU sampler is Linux
+  only; on Windows the game's own polls are the measurement).
 
 ## Cold vs warm stress test
 

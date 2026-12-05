@@ -45,11 +45,17 @@ def lua(code):
 
 def quiet_ui():
     """For automated runs: our welcome page not shown this game session (it stays unseen for the player), and
-    closed if it is open (the UI back to play). Best effort."""
+    closed if it is open (the UI back to play). The stock main menu is closed too: after `core_levels.startLevel`
+    the level runs behind it and its pause would hold the streaming. Best effort."""
     try:
         call("run_lua", {"code": "local ok, s = pcall(require, 'beamngEarth/settings') "
                                  "if ok and s then s.welcomeSuppressed = true end return 'ok'"})
-        call("set_ui_state", {"route": "play"})
+        # (0.40's ui_router.navigate; the old guihooks ChangeState without it. This is what leaves the menu up over
+        # a level started from Lua: set_ui_state alone did not.)
+        call("run_lua", {"code": "local r=rawget(_G,'ui_router'); "
+                                 "if r and r.navigate then local ok=pcall(r.navigate,'play'); if ok then return 'ok' end end "
+                                 "local gh=rawget(_G,'guihooks'); if gh then gh.trigger('ChangeState',{state='play'}) end "
+                                 "return 'ok'"})
         time.sleep(0.6)         # (the page fades out over a few frames)
     except Exception:
         pass

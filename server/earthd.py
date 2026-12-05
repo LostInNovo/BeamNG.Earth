@@ -12603,8 +12603,11 @@ class Connection:
             # (GIL), and three far workers made a block build 3-10x slower (landcover 1.4 s vs 0.1 s), too slow
             # to follow a car at 58 m/s (2026-10-12). The far tile finishing next refills the workers.
             workers = HM_BUSY_TILE_WORKERS if self.s.hm_here else self.s.tile_workers
-            # (graded tiles: at most GRADED_SHARE of the workers, the rest go on to the ungraded ones meanwhile)
-            g_cap = max(1, int(workers * GRADED_SHARE)) if getattr(self.s, "grading", False) else workers
+            # (graded tiles: at most GRADED_SHARE of the workers that may actually run at once, the rest go on to
+            # the ungraded ones meanwhile. far_limit() is what the gate allows while driving: sizing from the whole
+            # pool let graded tiles (waiting 6-25 s on map data/roads) hold every real driving slot)
+            eff = min(workers, self.far_limit())
+            g_cap = max(1, int(eff * GRADED_SHARE)) if getattr(self.s, "grading", False) else eff
             if anchor is not None and not self.teleport_pending and self.first_ramp is None and \
                     hasattr(self.s, "maybe_restore"):
                 self.s.maybe_restore(self, anchor)      # (a cached place's tiles in bulk: farrestore.py)
@@ -13525,7 +13528,13 @@ def fast_pool_size(cpus=None, gb=None, free=None):
     """The road processes of the saved areas' fast mode on this computer (FAST_POOL_*): by its CPU threads, its memory
     and the memory free now. Pure given its arguments."""
     import budget
-    cpus = (os.cpu_count() or 2) if cpus is None else cpus
+    if cpus is None:
+        # (the server's assigned core budget, not the logical CPU count: on SMT or a pinned set the fast pool
+        # oversubscribed every world-phase road geotile)
+        try:
+            cpus = int(os.environ.get("BNGE_SERVER_CORES") or (os.cpu_count() or 2))
+        except ValueError:
+            cpus = os.cpu_count() or 2
     gb = (budget.total_gb() or 8.0) if gb is None else gb
     free = budget.free_gb() if free is None else free
     by_free = int(free / FAST_POOL_FREE_GB) if free is not None else FAST_POOL_MAX

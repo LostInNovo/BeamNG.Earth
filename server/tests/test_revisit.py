@@ -91,7 +91,7 @@ class RevisitTest(unittest.TestCase):
             with open(os.path.join(wd, mine[0])) as f:
                 rows = [revisit.parse_where(line) for line in f]
             self.assertEqual([r[3] for r in rows], ks)
-            self.assertEqual(rows[0][:3], (revisit.code_key(), sig, "roads"))
+            self.assertEqual(rows[0][:3], (revisit.code_key("roads"), sig, "roads"))
             self.assertAlmostEqual(rows[2][6], 39.30)
             self.assertIsNone(revisit.parse_where("damaged\tline\n"))
             # an older run's file: two lines for one item (the last wins), one item whose zip is gone
@@ -246,11 +246,11 @@ class KindCodeTest(unittest.TestCase):
             write("both.py", "import revisit\nimport shared\nimport faronly\n"
                              "def roads():\n    return revisit.key('roads', 1)\n"
                              "def far():\n    return revisit.key('far', 1)\n")
-            write("faronly.py", "KINDS = ('far',)\ndef g():\n    return 1\n")
+            write("faronly.py", "REVISIT_KINDS = ('far',)\ndef g():\n    return 1\n")
             roads0, far0 = revisit.source_id(d, "roads"), revisit.source_id(d, "far")
             self.assertNotIn("faronly.py", revisit.kind_closures(d)["roads"])
             self.assertIn("faronly.py", revisit.kind_closures(d)["far"])
-            write("faronly.py", "KINDS = ('far',)\ndef g():\n    return 2\n")
+            write("faronly.py", "REVISIT_KINDS = ('far',)\ndef g():\n    return 2\n")
             revisit._kind_sources.clear()
             self.assertEqual(revisit.source_id(d, "roads"), roads0)
             self.assertNotEqual(revisit.source_id(d, "far"), far0)
