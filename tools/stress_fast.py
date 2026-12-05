@@ -119,7 +119,7 @@ def chord_dev(nodes):
     return worst
 
 
-def pick_route(by, p, min_len=700.0, max_len=2200.0):
+def pick_route(by, p, min_len=300.0, max_len=1800.0):
     start = min(by.values(), key=lambda n: (n["x"] - p["x"]) ** 2 + (n["y"] - p["y"]) ** 2)
     dist, prev = dijkstra(by, start, max_len)
     cands = []
@@ -130,15 +130,18 @@ def pick_route(by, p, min_len=700.0, max_len=2200.0):
         nodes = [by[i] for i in ids]
         speeds = [prev[ids[k]][1] for k in range(1, len(ids))]
         lo = min(speeds) if speeds else 0
+        if lo < 12.0:                 # keep >= ~43 km/h: a slow lane is not a speed test
+            continue
         dev = chord_dev(nodes)
-        cands.append((dev, -d, -lo, nodes, ids))
-    # long, straight, fast: deviation first, then length/speed among the reasonable ones
-    straight = [c for c in cands if c[0] <= 60]
+        cands.append((dev / max(d, 1.0), -d, -lo, nodes, ids, dev))
+    # the straightest run per metre first, then the longest/fastest
+    cands.sort()
+    if not cands:
+        return None
+    straight = [c for c in cands if c[5] <= 40]
     pool = straight or cands
     pool.sort()
-    if not pool:
-        return None
-    dev, nd, nlo, nodes, ids = pool[0]
+    ratio, nd, nlo, nodes, ids, dev = pool[0]
     return {"dev": dev, "len": -nd, "limit": -nlo, "end": nodes[-1], "ids": ids}
 
 
@@ -169,17 +172,21 @@ def main():
         s = state()
         lp = s.get("roads") or [0, 1]
         fp = s.get("far") or [0, 1]
+        backlog = s.get("backlog")
+        if backlog is None:
+            backlog = 99
         print("load: roads %s/%s far %s/%s backlog %s nodes %s %s" % (
             lp[0], lp[1], fp[0], fp[1], s.get("backlog"), s.get("nodes"), s.get("status")), flush=True)
-        if lp[1] and lp[0] >= 0.6 * lp[1] and fp[1] and fp[0] >= 0.2 * fp[1] and (s.get("nodes") or 0) >= 60:
+        if lp[1] and lp[0] >= 0.6 * lp[1] and fp[1] and fp[0] >= 0.2 * fp[1] and (s.get("nodes") or 0) >= 60 \
+                and backlog < 30:
             break
-        # (or as soon as the near block has a usable road graph: the drive then loads the next blocks itself)
-        if (s.get("nodes") or 0) >= 60 and lp[1] and lp[0] >= 8 and fp[1] and fp[0] >= 0.15 * fp[1]:
+        # (or as soon as the near block has a usable road graph and the backlog is small: the drive then loads
+        # the next blocks itself)
+        if (s.get("nodes") or 0) >= 60 and lp[1] and lp[0] >= 8 and backlog < 60:
             break
         time.sleep(5)
     print("world ready after %.0f s" % (time.time() - t0), flush=True)
 
-    lua("require('beamngEarth/gps').speedOverride = %.3f return 1" % speed)
     rows = []
     evf = open(os.path.join(a.out, "events.jsonl"), "w")
     end = time.time() + a.minutes * 60
@@ -190,25 +197,36 @@ def main():
     while time.time() < end:
         now = time.time()
         s = state()
-        # retarget: arrived/close, or the graph grew, or a stop
-        if now >= next_retarget or (s.get("speed") or 0) < 1.0 and now >= last_retarget + 8:
+        d_to_target = None
+        if last_target:
+            e = last_target["end"]
+            d_to_target = math.hypot((s.get("x") or 0) - e["x"], (s.get("y") or 0) - e["y"])
+        # retarget only after the target has had time to be driven (a 300-1800 m target takes 8-45 s), or when
+        # the car is at it. Never on a short Euclidean distance alone: a hairpin can put the target 300 m along
+        # the road and 80 m across it, and retargeting there reset the AI before the car moved.
+        if (last_target is None or now >= next_retarget
+                or (d_to_target is not None and d_to_target < 60 and now - last_retarget > 15)):
             g = graph()
             by = {n["id"]: n for n in g.get("nodes") or []}
             p = (g.get("player") or {})
             if by and p:
                 pick = pick_route(by, p)
                 if pick:
-                    ll = latlon(pick["end"])
-                    lua("beamngEarth_settings.uiMapGps(%r, %r, 'stress') return 'ok'" % (ll["lat"], ll["lon"]))
-                    time.sleep(1.0)
-                    lua("beamngEarth_settings.uiGpsAutodrive(true) return 1")
-                    lua("require('beamngEarth/gps').speedOverride = %.3f return 1" % speed)
-                    last_target = pick
-                    last_retarget = now
-                    # a 700-2200 m target at this speed, with time to plan the next
-                    next_retarget = now + max(20.0, min(60.0, pick["len"] / max(speed, 1.0) * 0.7))
-                    print("target: %.0f m straight (dev %.0f, limit %.0f km/h) -> %.6f,%.6f" % (
-                        pick["len"], pick["dev"], pick["limit"] * 3.6, ll["lat"], ll["lon"]), flush=True)
+                    e = pick["end"]
+                    try:
+                        ans = mcp.call("drive_to", {"pos": {"x": e["x"], "y": e["y"], "z": e["z"]},
+                                                    "routeSpeed": float(speed), "routeSpeedMode": "set",
+                                                    "driveInLane": "on", "avoidCars": "on", "aggression": 0.6})
+                        print("target: %.0f m (dev %.0f, limit %.0f km/h): %s" % (
+                            pick["len"], pick["dev"], pick["limit"] * 3.6, ans), flush=True)
+                        last_target = pick
+                        last_retarget = now
+                        next_retarget = now + 45.0
+                    except BaseException as e:
+                        # ("no navgraph node near the target": its block is not loaded yet)
+                        evf.write(json.dumps({"t": round(now - t0, 1), "kind": "retarget_failed", "error": str(e)}) + "\n")
+                        evf.flush()
+                        next_retarget = now + 5
         try:
             r = json.loads(lua(ad.LUA_POLL))
         except BaseException as e:
@@ -243,7 +261,12 @@ def main():
             evf.write(json.dumps({"t": r["t"], "kind": "crash", "damage": r["damage"]}) + "\n")
             evf.flush()
             print("CRASH at %.1f s: damage %s" % (r["t"], r["damage"]), flush=True)
-            lua("local v=getPlayerVehicle(0); if v then v:queueLuaCommand('obj:requestReset(RESET_PHYSICS)') end return 1")
+            try:
+                mcp.call("recover_vehicle", {})
+            except BaseException:
+                pass
+            lua("local v=getPlayerVehicle(0); if v then v:queueLuaCommand('obj:setDamage(0)') "
+                "v:queueLuaCommand('obj:requestReset(RESET_PHYSICS)') end return 1")
             time.sleep(2)
             next_retarget = 0
         time.sleep(1)
