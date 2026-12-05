@@ -129,6 +129,13 @@ On that exe: cold world **437 s** (far **437/437**, roads 62/63, backlog 0); the
 on a 440 m straight (deviation 4 m), lead 384-992 m and backlog 151 while pulling the next tiles (30.8 fps, p95
 46.6 at that edge); the same-anchor reload restored **24/32, 40/96, 65/96, 58/66** tiles in 2-4 s chunks.
 
+**Per-kind index in the player exe (`F83BB276…3E299`):** cold world **478 s** (far **458/458**, roads 62/62,
+backlog 0) while the full server suite ran alongside; the short drive peaked at **137.7 km/h** on 303-321 m
+straights (deviation 8-10 m), road lead p10 **384 m**, median **576 m**, max 1120 m, zero polls with no road
+under the car, backlog 0 then **94** while pulling the next tiles, one crash past the third straight (32.4 fps
+under the suite's CPU share). The live cache gained **139 `<pack>.k<tag>.ix`** side indexes (71 non-empty; the
+open ones lag a directory listing, the reader uses `os.fstat`).
+
 In the source tree's `detail` near visual the anchor's far-tile layer read 0/47 (its near mesh covers those tiles);
 the distant land itself was built as `bldpack` geotiles, 0.01-5 s each, and the drive's road lead/backlog is the
 near-streaming measure. The bulk far restore (`farfin3`) was exercised by its unit tests, not by this detail-mode
