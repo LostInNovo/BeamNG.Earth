@@ -123,6 +123,12 @@ sat at far 0/47 with the far pump dead.
 and a peak backlog of 27 (the drive was pulling the next tiles itself), average moving speed 104.4 km/h. Frames
 at that edge are 20-38 fps (the tile loads), not the 100+ of the fully-loaded stretch.
 
+**Rebuilt player exe (2026-12-05, `E7A5DFF8…397BDF`, 1.10.1-beta):** `tools/build_app.py` bundles the server and
+`mod/beamng_earth`, so it carries the Python and Lua fixes. The full offline Lua suite passed (**168/168 modules**).
+On that exe: cold world **437 s** (far **437/437**, roads 62/63, backlog 0); the drive peaked at **138.6 km/h**
+on a 440 m straight (deviation 4 m), lead 384-992 m and backlog 151 while pulling the next tiles (30.8 fps, p95
+46.6 at that edge); the same-anchor reload restored **24/32, 40/96, 65/96, 58/66** tiles in 2-4 s chunks.
+
 In the source tree's `detail` near visual the anchor's far-tile layer read 0/47 (its near mesh covers those tiles);
 the distant land itself was built as `bldpack` geotiles, 0.01-5 s each, and the drive's road lead/backlog is the
 near-streaming measure. The bulk far restore (`farfin3`) was exercised by its unit tests, not by this detail-mode
