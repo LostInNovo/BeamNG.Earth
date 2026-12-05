@@ -100,6 +100,11 @@ straight (chord deviation 3 m). The 16 polls at >=120 km/h had **992-1344 m of r
 the deck/edge guards were off by design), then the car stopped. That is the no-slowdown-for-load test: the
 streamer kept ahead; what stopped the car was the road, not the loading.
 
+A second run on the far-pump-fixed source (386 polls, 8.8 min of driving) peaked at **139.8 km/h**, had 21 polls
+at >=120 km/h with 448-1344 m of road ready and backlog 0, 100.1 fps and p95 14.5 ms over the run. Its cold world
+was ready after **457 s**: far **437/437**, roads 61/61, backlog 0. Before `self.s.far_limit()`, the same build
+sat at far 0/47 with the far pump dead.
+
 In the source tree's `detail` near visual the anchor's far-tile layer read 0/47 (its near mesh covers those tiles);
 the distant land itself was built as `bldpack` geotiles, 0.01-5 s each, and the drive's road lead/backlog is the
 near-streaming measure. The bulk far restore (`farfin3`) was exercised by its unit tests, not by this detail-mode
