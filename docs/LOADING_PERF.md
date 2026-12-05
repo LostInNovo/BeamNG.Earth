@@ -128,6 +128,11 @@ powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the 
   on SMT or a pinned set the old size oversubscribed every world-phase road geotile.
 - **Windows autodrive harness**: `tools/autodrive_perf.py` no longer crashes on `/proc` (the CPU sampler is Linux
   only; on Windows the game's own polls are the measurement).
+- **Map-data versions memoized** (`blockworker._md_versions`): every far tile, its restore lookup and every road
+  tile asked `MapData.versions()` and several identity functions again; the releases are fixed for the session, so
+  it is cached by (map-data object, buildings).
+- **Far worker imagery set** 96 -> 192 decoded tiles: one far texture reads 9-16 source tiles and 96 thrashed the
+  set on a cold field; ~300-500 MB a worker, inside the 14 GB cap.
 
 ## Cold vs warm stress test
 

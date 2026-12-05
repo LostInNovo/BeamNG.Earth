@@ -4732,7 +4732,9 @@ def _far_geometry(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout):
                                layout=layout)
 
 
-WORKER_IMAGERY_TILES = 96      # decoded imagery tiles a far-tile worker keeps (imagery.MEM_TILES: 512, the server's)
+WORKER_IMAGERY_TILES = 192     # decoded imagery tiles a far-tile worker keeps (imagery.MEM_TILES: 512, the server's):
+                               # one far texture reads 9-16 source tiles, and 96 thrashed the set on a cold field;
+                               # ~300-500 MB a worker, inside the 14 GB driving cap
 
 
 def far_global_tile(z, x, y, zoom, ref_zoom, layout, tex):
