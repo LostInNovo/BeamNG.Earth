@@ -1377,7 +1377,7 @@ def compact(cache_dir, before=None):
 # (and a block's base photo, earthd Server.base_revisit_key: its photo linked the same way, the game's packed copy of it
 # written as a file of its own both ways, for that one lives in the game's cache folder, which the game writes; and a
 # finished far tile, farfin: its texture and road mask linked beside it)
-SIDE_KINDS = frozenset({"far", "fartex", "basephoto", "farfin"})
+SIDE_KINDS = frozenset({"far", "fartex", "basephoto", "farfin", "farfin2"})
 SIDE_NAMES = ("tex.dds", "mask.dds", "photo", "base.dds")
 SIDE_SUFFIXES = tuple("." + n for n in SIDE_NAMES)
 

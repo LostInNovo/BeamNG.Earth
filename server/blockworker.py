@@ -4992,8 +4992,9 @@ def _keep_fin(k, built, tex, mask, got, lat, lon):
         return
     import farrestore
     fk = farrestore.key(k, tex["px"], n)
-    if farrestore.has(_s.cache_dir, fk):
-        return
+    # (Always store: a kept shape the current game's restore rejects is found by its key, and skipping the store just
+    # because the key existed kept that rejected shape for ever, so the far field was rebuilt at every anchor. A
+    # rebuilt tile now replaces it.)
     import revisit
     sides = {"tex.dds": revisit.Side(tex["path"])}
     if mask and os.path.exists(mask[0]):
@@ -5031,8 +5032,7 @@ def _keep_fin_global(z, x, y, zoom, ref_zoom, layout, built, px, n, texture=None
         photo = farrestore.photo_identity(texture)
         context = dict(cliff_frame=geotiles.frame(x, y, z), cliff_surface=_s.surface, cliff_texture=texture)
     fk = farrestore.key(kg, px, n, photo)
-    if farrestore.has(_s.cache_dir, fk):
-        return
+    # (always replace: see _keep_fin. A shape the restore rejects must not stay under the key for ever)
     farrestore.keep(_s.cache_dir, fk, built, px, n, **context)
 
 

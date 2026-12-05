@@ -27,6 +27,13 @@ Fix: bump the cache kind to `farfin2` (the old items become invisible). A rebuil
 the next anchor restores instead of regenerating. The proper follow-up is to put the grid shape into
 `farrestore.key` itself so a future LOD change invalidates automatically.
 
+**The `farfin2` bump alone was not enough (2026-12-05):** `revisit.SIDE_KINDS` still held `farfin`, so every kept
+`farfin2` shape was stored without its `tex.dds`/`mask.dds` sides; `farrestore.locate` found the shape but no
+texture and the restore failed (`0 of 32 tiles ... not kept: {'L-1 shape': 32}`). The far field rebuilt at every
+anchor and the lookup could stall for 84 s under memory pressure. `farfin2` is now in `SIDE_KINDS`. A rebuilt tile
+also always replaces its kept shape now (`blockworker._keep_fin`): skipping the store when the key existed is what
+kept a rejected shape for ever.
+
 ## 2. The far field was 537 tiles
 
 The launcher could pass `--far-radius` (server argument). The default radius is ~166 km; the development run asked
@@ -40,9 +47,10 @@ for 537 tiles and could take minutes under memory pressure. The fixed launchers 
 
 ## 3. Memory / worker layout
 
-- **11 GB** server limit for driving (10 GB was too tight: far-tile workers reached 1046 MB against a 985 MB
-  ceiling and the watchdog replaced them mid-job, stalling the far field at 121/491; with 11 GB there are no
-  replacements and the backlog fell from 379 to 38 at the same point), 16 GB for Fast pre-cache.
+- **14 GB** server limit for driving (10 GB and 11 GB were both too tight on a cold rebuild: at 11 GB the server
+  reached 13.2 GB, a road-tile worker hit 1461 MB against its 1083 MB ceiling and was replaced mid-job, which stalls
+  roads; at 14 GB there are no replacements), 16 GB for Fast pre-cache. 31.9 GB of RAM on the test PC: the game
+  keeps ~5 GB.
 - `--workers 3` for the far-tile pool (the argument's own help: keep <= 3).
 - With 20 processes a 10 GB budget gives ~640 MB per worker; far workers using 1-1.3 GB are shed or replaced, so
   fewer, larger workers are better than many small ones.

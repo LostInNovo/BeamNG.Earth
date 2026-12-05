@@ -93,7 +93,7 @@ class DisabledKeysTest(unittest.TestCase):
             for settings in OFFS:
                 with mock.patch.object(cliffsettings, "SETTINGS", settings):
                     for photo in (None, "photo-digest"):
-                        self.assertEqual(farrestore.key("tile", 256, 32, photo), revisit.key("farfin", "tile", 256, 32))
+                        self.assertEqual(farrestore.key("tile", 256, 32, photo), revisit.key(farrestore.KIND, "tile", 256, 32))
             keys = set()
             for natural, cuts in ((False, False), (False, True), (True, False), (True, True)):
                 with mock.patch.object(cliffsettings, "SETTINGS", cliffsettings.CliffSettings(natural, cuts)):

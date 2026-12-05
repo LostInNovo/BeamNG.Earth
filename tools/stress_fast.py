@@ -43,7 +43,7 @@ return jsonEncode({player={x=p.x, y=p.y, z=p.z, lat=la, lon=lo}, nodes=out})
 """
 
 STATE_LUA = r"""
-local s = loadstring('return '..beamngEarth_core.status())() or {}
+local s = (beamngEarth_core and beamngEarth_core._state and beamngEarth_core._state()) or {}
 local lp = s.loadProgress or {}
 local m = map.getMap()
 local n = 0
@@ -53,8 +53,7 @@ local p = v and v:getPosition()
 local ob = v and map.objects and map.objects[v:getId()]
 return jsonEncode({anchor=s.anchorId, far=lp.far, roads=lp.roads, backlog=s.serverBacklog, status=tostring(s.status),
   nodes=n, x=p and p.x, y=p and p.y, z=p and p.z, surf=p and be:getSurfaceHeightBelow(vec3(p.x,p.y,1000)),
-  speed=v and math.sqrt(v:getVelocity().x^2+v:getVelocity().y^2) or 0, damage=ob and ob.damage or 0,
-  paused=be:getPause() or false})
+  speed=v and math.sqrt(v:getVelocity().x^2+v:getVelocity().y^2) or 0, damage=ob and ob.damage or 0})
 """
 
 
@@ -172,7 +171,10 @@ def main():
         fp = s.get("far") or [0, 1]
         print("load: roads %s/%s far %s/%s backlog %s nodes %s %s" % (
             lp[0], lp[1], fp[0], fp[1], s.get("backlog"), s.get("nodes"), s.get("status")), flush=True)
-        if lp[1] and lp[0] >= 0.8 * lp[1] and fp[1] and fp[0] >= 0.4 * fp[1] and (s.get("nodes") or 0) >= 80:
+        if lp[1] and lp[0] >= 0.6 * lp[1] and fp[1] and fp[0] >= 0.2 * fp[1] and (s.get("nodes") or 0) >= 60:
+            break
+        # (or as soon as the near block has a usable road graph: the drive then loads the next blocks itself)
+        if (s.get("nodes") or 0) >= 60 and lp[1] and lp[0] >= 8 and fp[1] and fp[0] >= 0.15 * fp[1]:
             break
         time.sleep(5)
     print("world ready after %.0f s" % (time.time() - t0), flush=True)
