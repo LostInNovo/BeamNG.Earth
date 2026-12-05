@@ -172,6 +172,12 @@ powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the 
 - **Road walk picker** (`roads.lua` `nextWalk`): each queue entry is scored once per player/direction/view and
   its result reused while the caller removes entries one at a time; the old form rescored the whole queue after
   every mesh. An entry whose `what`/`renderOnly` or whose tile was not there yet is scored again.
+- **Per-kind, lazy pack index** (`revisitpack`): each pack writes a small `<pack>.k<tag>.ix` side index beside
+  the main `.rix`; a process loads only the kinds it asks for (`Store._load_kind`), the main staying canonical
+  for prune/merge and for packs written before the side files (filtered on first use). Measured on the 92-pack /
+  1.28 GB cache: a far worker (far, fargeo, farfin3) loads **6,801 items in ~60 ms at 21.9 MB RSS**; all nine
+  kinds load 10,523 items / 23 MB, where the old all-kind index held **27,599** entries. `tools/measure_pack_index.py`
+  prints it.
 
 ## Cold vs warm stress test
 

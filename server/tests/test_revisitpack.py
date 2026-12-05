@@ -53,7 +53,8 @@ class PackTest(unittest.TestCase):
         self.assertEqual(st.get("bldfar", "c" * 40), b"")
         self.assertIsNone(st.get("roads", "a" * 40))        # (another kind's key: not this item)
         self.assertIsNone(st.get("cellfacts", "d" * 40))
-        ents = rp.entries_of(self.cache, os.listdir(self.packdir())[0].rsplit(".", 1)[0])
+        ents = rp.entries_of(self.cache, next(n for n in os.listdir(self.packdir())
+                                             if n.endswith(rp.PACK_SUFFIX)).rsplit(".", 1)[0])
         codecs = {e[0]: e[2] for e in ents}
         self.assertEqual(codecs[bytes.fromhex("a" * 40)], rp.ZSTD)
         self.assertEqual(codecs[bytes.fromhex("b" * 40)], rp.RAW)        # (does not shrink: kept as it is)
@@ -90,7 +91,9 @@ class PackTest(unittest.TestCase):
             for i in range(150):
                 self.assertEqual(st.get("roads", f"p{t}-{i}"), (f"p{t}:{i}:" * (50 + i % 7)).encode())
         names = sorted(os.listdir(self.packdir()))
-        self.assertEqual(len(names), 6)         # (a pack and its index each)
+        self.assertEqual(len([n for n in names if n.endswith(rp.PACK_SUFFIX)]), 3)     # (a pack ...)
+        self.assertEqual(len([n for n in names if n.endswith(rp.INDEX_SUFFIX)]), 3)    # ... its main index ...
+        self.assertEqual(len([n for n in names if n.endswith(rp.KIND_INDEX_SUFFIX)]), 3)  # ... and its kind index
 
     def test_forked_child_writes_its_own_pack(self):
         if not hasattr(os, "fork"):
@@ -117,7 +120,7 @@ class PackTest(unittest.TestCase):
         st = rp.store_for(self.cache)
         st.put("roads", "k1", b"x" * 5000)
         st.put("roads", "k2", b"y" * 5000)
-        name = os.listdir(self.packdir())[0].rsplit(".", 1)[0]
+        name = next(n for n in os.listdir(self.packdir()) if n.endswith(rp.PACK_SUFFIX)).rsplit(".", 1)[0]
         path = os.path.join(self.packdir(), name)
         with open(path + rp.INDEX_SUFFIX, "ab") as f:
             f.write(b"\1" * 20)                     # (an entry half written: ignored)

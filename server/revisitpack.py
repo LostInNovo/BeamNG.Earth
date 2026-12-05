@@ -26,6 +26,7 @@ nothing packed again): LRU by pack, like a log-structured cache. Saved areas' it
 before it goes. Small packs of earlier runs are merged into one (fewer files and handles).
 """
 import errno
+import glob
 import hashlib
 import os
 import struct
@@ -36,6 +37,7 @@ import zlib
 SUBDIR = "packs"
 PACK_SUFFIX = ".rpk"
 INDEX_SUFFIX = ".rix"
+KIND_INDEX_SUFFIX = ".ix"       # <pack>.k<tag>.ix: one kind's ENTs (a far worker opens only the far kinds)
 MAGIC = b"BNGERPK1"
 IMAGIC = b"BNGERIX1"
 # a record's header in the pack: magic, codec, 0, 0, kind tag, key, stored length, raw length, crc32 of the stored
@@ -70,6 +72,22 @@ def key20(k):
         except ValueError:
             pass
     return hashlib.sha1(k.encode("utf-8")).digest()
+
+
+def kind_ix_path(path, tag):
+    """A pack's per-kind side index (<pack>.k<tag>.ix: IMAGIC, then that kind's ENTs, the same 48-byte records as the
+    main .rix). A reader opens only the kinds it asks for; the main .rix stays canonical for prune/merge and for the
+    packs written before these existed."""
+    return f"{path}.k{tag:08x}{KIND_INDEX_SUFFIX}"
+
+
+def _filter_tag(data, tag):
+    """The ENT bytes of data whose kind tag is tag."""
+    out = bytearray()
+    for i in range(0, len(data), ENT.size):
+        if ENT.unpack_from(data, i)[1] == tag:
+            out += data[i:i + ENT.size]
+    return bytes(out)
 
 
 def _ef():
@@ -179,13 +197,21 @@ def _write_all(fd, data):
 class _Pack:
     """One pack as a reader sees it: its index entries (the .rix bytes read so far) and read handles (held: no open
     per read or per refresh; the .rix's size from its handle, as a directory listing's sizes on Windows lag behind a
-    file another process is appending to)."""
-    __slots__ = ("no", "name", "path", "ents", "seen", "fd", "ixfd", "lock", "mtime", "size", "old", "mine")
+    file another process is appending to). kents[tag] holds one kind's entries (from its .k<tag>.ix, or filtered
+    from the main .rix for an older pack); ktags: the kinds read from the main .rix, kfiltered: those whose whole
+    main .rix was already filtered."""
+    __slots__ = ("no", "name", "path", "ents", "seen", "kents", "kseen", "kfd", "ktags", "kfiltered",
+                 "fd", "ixfd", "lock", "mtime", "size", "old", "mine")
 
     def __init__(self, no, name, path):
         self.no, self.name, self.path = no, name, path
-        self.ents = bytearray()     # the ENT records read so far
-        self.seen = len(IMAGIC)     # .rix bytes consumed
+        self.ents = bytearray()     # the main .rix's ENT records read so far (legacy packs, prune's size)
+        self.seen = len(IMAGIC)     # main .rix bytes consumed
+        self.kents = {}             # kind tag -> that kind's ENT bytes read so far
+        self.kseen = {}             # kind tag -> its .ix bytes consumed
+        self.kfd = {}               # kind tag -> its .ix read handle
+        self.ktags = set()          # kinds read from the main .rix (no .ix file for them)
+        self.kfiltered = set()      # of those, the ones whose whole main .rix was already filtered
         self.fd = None
         self.ixfd = None
         self.lock = threading.Lock()
@@ -197,6 +223,9 @@ class _Pack:
     def entry(self, i):
         return ENT.unpack_from(self.ents, i * ENT.size)
 
+    def entry_kind(self, tag, i):
+        return ENT.unpack_from(self.kents[tag], i * ENT.size)
+
     def read(self, off, n):
         fd = self.fd
         if fd is None:
@@ -207,7 +236,7 @@ class _Pack:
         return _pread(fd, self.lock, n, off)
 
     def new_entries(self):
-        """The .rix's whole entries past what was read (bytes; b"" when none or unreadable). Under the store's lock."""
+        """The main .rix's whole entries past what was read (bytes; b"" when none or unreadable). Under the store's lock."""
         try:
             if self.ixfd is None:
                 self.ixfd = _open_read(self.path + INDEX_SUFFIX)
@@ -225,6 +254,31 @@ class _Pack:
         self.seen += len(data)
         return data
 
+    def new_kind_entries(self, tag):
+        """One kind's .ix entries past what was read, or None when the pack has no such file (an older pack: the
+        main .rix is filtered instead). Under the store's lock."""
+        try:
+            fd = self.kfd.get(tag)
+            if fd is None:
+                fd = _open_read(kind_ix_path(self.path, tag))
+                if _pread(fd, self.lock, len(IMAGIC), 0) != IMAGIC:
+                    os.close(fd)
+                    return None
+                self.kfd[tag] = fd
+            st = os.fstat(fd)
+            if st.st_mtime > self.mtime:
+                self.mtime = st.st_mtime
+            seen = self.kseen.get(tag, len(IMAGIC))
+            want = len(IMAGIC) + (st.st_size - len(IMAGIC)) // ENT.size * ENT.size
+            if want <= seen:
+                return b""
+            data = _pread(fd, self.lock, want - seen, seen)
+        except OSError:
+            return None
+        data = data[:len(data) // ENT.size * ENT.size]
+        self.kseen[tag] = seen + len(data)
+        return data
+
     def close(self):
         for attr in ("fd", "ixfd"):
             fd = getattr(self, attr)
@@ -234,10 +288,16 @@ class _Pack:
                     os.close(fd)
                 except OSError:
                     pass
+        for tag, fd in list(self.kfd.items()):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.kfd.clear()
 
 
 class _Writer:
-    __slots__ = ("pid", "pack", "fd", "ixfd", "off")
+    __slots__ = ("pid", "pack", "fd", "ixfd", "kix", "off")
 
 
 class Store:
@@ -248,7 +308,8 @@ class Store:
         self.lock = threading.RLock()
         self.packs = {}         # name -> _Pack
         self.by_no = []         # pack number -> _Pack (None once gone)
-        self.index = {}         # key20 -> pack number << 32 | entry number
+        self.index = {}         # kind tag -> {key20: pack number << 32 | entry number} (only the kinds loaded)
+        self.kinds = set()      # kind tags whose entries this process loaded (only those: lazy, per kind)
         self.dead = set()       # packs whose .rpk went alone (_forget): not listed again
         self.loaded = False
         self.at = -1e18         # last refresh (monotonic)
@@ -257,16 +318,21 @@ class Store:
         self.stats = {"hits": 0, "misses": 0, "stored": 0, "promoted": 0, "bad": 0, "refreshes": 0}
 
     # --- the index ------------------------------------------------------------------------------------------------
-    def _add_entries(self, p, data):
-        """New ENT bytes of pack p into its buffer and the index (under the lock)."""
-        n0 = len(p.ents) // ENT.size
-        p.ents += data
+    def _add_entries(self, tag, p, data):
+        """New ENT bytes of one kind (tag) of pack p into its buffer and the index (under the lock)."""
+        buf = p.kents.get(tag)
+        if buf is None:
+            buf = p.kents[tag] = bytearray()
+        n0 = len(buf) // ENT.size
+        buf += data
         base = (p.no << 32) + n0
-        self.index.update(zip([bytes(data[i:i + 20]) for i in range(0, len(data), ENT.size)],
-                              range(base, base + len(data) // ENT.size)))
+        self.index.setdefault(tag, {}).update(
+            zip([bytes(data[i:i + 20]) for i in range(0, len(data), ENT.size)],
+                range(base, base + len(data) // ENT.size)))
 
     def refresh(self, force=False):
-        """The packs' new entries (other processes' items), the ones gone dropped. Never raises."""
+        """The packs' new entries (other processes' items) for the kinds this process uses, the ones gone dropped.
+        Never raises."""
         now = time.monotonic()
         with self.lock:
             if not force and now - self.at < REFRESH_S:
@@ -293,23 +359,62 @@ class Store:
                     changed = True
                 if p.mine:
                     continue        # (its entries go in as they are written)
-                data = p.new_entries()
-                if data:
-                    self._add_entries(p, data)
-                    changed = True
+                # (a kind's own .ix file: only the kinds this process uses are opened; a pack from before the
+                # .ix files, or first seen before its first one, falls back to its main .rix, filtered)
+                for tag in self.kinds:
+                    if tag in p.ktags:
+                        continue
+                    data = p.new_kind_entries(tag)
+                    if data is None:
+                        p.ktags.add(tag)
+                    elif data:
+                        self._add_entries(tag, p, data)
+                        changed = True
+                if p.ktags:
+                    main = p.new_entries()
+                    p.ents += main
+                    for tag in p.ktags:
+                        if tag in p.kfiltered:
+                            data = main
+                        else:
+                            data = p.ents
+                            p.kfiltered.add(tag)
+                        if data:
+                            filtered = _filter_tag(data, tag)
+                            if filtered:
+                                self._add_entries(tag, p, filtered)
+                                changed = True
             if gone:
                 self._rebuild()
             if changed:
                 self._mark_old()
             self.loaded = True
 
+    def _load_kind(self, tag):
+        """Load one kind's entries the first time it is asked for: its .ix files alone (or an older pack's main
+        .rix, filtered), not every kind's index."""
+        if tag in self.kinds:
+            return
+        with self.lock:
+            if tag in self.kinds:
+                return
+            self.kinds.add(tag)
+            for p in self.packs.values():
+                p.kents.setdefault(tag, bytearray())
+        self.refresh(force=True)
+
     def _rebuild(self):
-        """The index again from the packs still there (a pack went: an item it held may be in another)."""
+        """The index again from the packs still there (a pack went: an item it held may be in another), for the
+        kinds this process loaded."""
         self.index = {}
         for p in sorted(self.packs.values(), key=lambda q: q.mtime):
-            base, e = p.no << 32, p.ents
-            self.index.update(zip([bytes(e[i:i + 20]) for i in range(0, len(e), ENT.size)],
-                                  range(base, base + len(e) // ENT.size)))
+            base = p.no << 32
+            for tag in self.kinds:
+                e = p.kents.get(tag)
+                if e:
+                    self.index.setdefault(tag, {}).update(
+                        zip([bytes(e[i:i + 20]) for i in range(0, len(e), ENT.size)],
+                            range(base, base + len(e) // ENT.size)))
 
     def _mark_old(self):
         """Mark the packs the next prune would remove (oldest first, down to PROMOTE_FROM of the cap): an item read
@@ -317,9 +422,10 @@ class Store:
         total = 0
         for p in self.packs.values():
             p.old = False
-            if p.ents and not p.mine:
-                _k, _t, _c, off, n, _raw, _crc = p.entry(len(p.ents) // ENT.size - 1)
-                p.size = off + REC.size + n
+            try:
+                p.size = os.path.getsize(p.path + PACK_SUFFIX)     # (the record's end, without reading the .rix)
+            except OSError:
+                p.size = 0
             total += p.size
         if total <= CAP_BYTES * PROMOTE_MIN:
             return
@@ -330,20 +436,30 @@ class Store:
             p.old = True
             run += p.size
 
+    @property
+    def index_size(self):
+        """The items loaded in memory across the loaded kinds (the old len(Store.index))."""
+        return sum(len(d) for d in self.index.values())
+
     def _find(self, kind, k):
         """(pack, entry) of key k, or None."""
-        v = self.index.get(k)
+        tag = kind_tag(kind)
+        d = self.index.get(tag)
+        v = d.get(k) if d else None
         if v is None:
             return None
         p = self.by_no[v >> 32]
         if p is None:
             return None
-        e = p.entry(v & 0xffffffff)
-        if e[1] != kind_tag(kind):
+        e = p.entry_kind(tag, v & 0xffffffff)
+        if e[1] != tag:
             return None
         return p, e
 
     def _lookup(self, kind, k):
+        tag = kind_tag(kind)
+        if tag not in self.kinds:
+            self._load_kind(tag)
         if not self.loaded:
             self.refresh(force=True)
         with self.lock:
@@ -380,12 +496,12 @@ class Store:
                     continue
                 return None
             if zlib.crc32(stored) != crc:
-                self._drop(k, p)
+                self._drop(kind, k, p)
                 return None
             try:
                 raw = decode(codec, stored, raw_n)
             except (ValueError, RuntimeError):
-                self._drop(k, p)
+                self._drop(kind, k, p)
                 return None
             self.stats["hits"] += 1
             if p.old and not p.mine:        # (the next prune would take it: kept in this process's pack)
@@ -429,12 +545,13 @@ class Store:
                 p.close()
                 self._rebuild()
 
-    def _drop(self, k, p):
+    def _drop(self, kind, k, p):
         self.stats["bad"] += 1
         with self.lock:
-            v = self.index.get(k)
+            d = self.index.get(kind_tag(kind))
+            v = d.get(k) if d else None
             if v is not None and v >> 32 == p.no:
-                del self.index[k]
+                del d[k]
 
     # --- writing --------------------------------------------------------------------------------------------------
     def put(self, kind, key, raw):
@@ -469,6 +586,7 @@ class Store:
             raise
         w = _Writer()
         w.pid, w.fd, w.ixfd, w.off = os.getpid(), fd, ixfd, len(MAGIC)
+        w.kix = {}
         p = _Pack(len(self.by_no), name, path)
         p.mine = True
         p.mtime = time.time()
@@ -480,7 +598,7 @@ class Store:
     def _close_writer(self):
         w, self.w = self.w, None
         if w is not None and w.pid == os.getpid():
-            for fd in (w.fd, w.ixfd):
+            for fd in [w.fd, w.ixfd, *w.kix.values()]:
                 try:
                     os.close(fd)
                 except OSError:
@@ -489,6 +607,7 @@ class Store:
     def _append(self, tag, k, codec, stored, raw_n, crc):
         """One record (kind tag, key20, codec, stored bytes) appended to this process's pack, then its entry."""
         with self.lock:
+            self.kinds.add(tag)         # (this process's own items are always findable)
             w = self.w
             if w is not None and (w.pid != os.getpid() or w.off >= PACK_BYTES or _unlinked(w.fd)):
                 self._close_writer()
@@ -505,15 +624,26 @@ class Store:
                     _write_all(w.fd, stored)
                 w.off = off + REC.size + len(stored)
                 ent = ENT.pack(k, tag, codec, off, len(stored), raw_n, crc)
+                kfd = w.kix.get(tag)         # (the kind's own .ix first: a reader that sees it has the record)
+                if kfd is None:
+                    kfd = _open_new_append(kind_ix_path(w.pack.path, tag))
+                    try:
+                        _write_all(kfd, IMAGIC)
+                    except OSError:
+                        os.close(kfd)
+                        raise
+                    w.kix[tag] = kfd
+                _write_all(kfd, ent)
                 _write_all(w.ixfd, ent)
             except OSError:
                 self._close_writer()        # (its offset is not known any more: the next item starts a new pack)
                 raise
             p = w.pack
             p.seen += ENT.size
+            p.kseen[tag] = p.kseen.get(tag, len(IMAGIC)) + ENT.size
             p.mtime = time.time()
             p.size = w.off
-            self._add_entries(p, ent)
+            self._add_entries(tag, p, ent)
 
 
 def _unlinked(fd):
@@ -544,7 +674,7 @@ def _after_fork():
     for s in list(_stores.values()):
         s.lock = threading.RLock()
         w, s.w = s.w, None
-        for fd in ((w.fd, w.ixfd) if w is not None else ()):
+        for fd in ([w.fd, w.ixfd, *w.kix.values()] if w is not None else ()):
             try:
                 os.close(fd)        # (the child's copies: the parent's pack is the parent's alone)
             except OSError:
@@ -612,12 +742,14 @@ def entries_of(cache_dir, name):
 
 
 def remove_pack(cache_dir, name):
-    """A pack's two files removed (its index first: readers stop finding it). True when both are gone."""
+    """A pack's files removed (its index first: readers stop finding it): the main .rix and .rpk and the per-kind
+    .ix files. True when they are gone."""
     base = os.path.join(cache_dir, "revisit", SUBDIR, name)
+    paths = [base + INDEX_SUFFIX, base + PACK_SUFFIX, *glob.glob(base + ".k*" + KIND_INDEX_SUFFIX)]
     ok = True
-    for suf in (INDEX_SUFFIX, PACK_SUFFIX):
+    for path in paths:
         try:
-            os.remove(base + suf)
+            os.remove(path)
         except FileNotFoundError:
             pass
         except OSError:
