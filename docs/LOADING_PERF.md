@@ -105,6 +105,12 @@ at >=120 km/h with 448-1344 m of road ready and backlog 0, 100.1 fps and p95 14.
 was ready after **457 s**: far **437/437**, roads 61/61, backlog 0. Before `self.s.far_limit()`, the same build
 sat at far 0/47 with the far pump dead.
 
+**Final code (also with the imagery set at 192 and the map-data versions memoized):** cold world ready after
+**407 s** (far **467/467**, roads 61/61, backlog 0). The drive peaked at **139.1 km/h** on a 525 m straight
+(chord deviation 6 m), then 137.2 km/h on a 315 m one; 15 polls were at >=120 km/h with 224-704 m of road ready
+and a peak backlog of 27 (the drive was pulling the next tiles itself), average moving speed 104.4 km/h. Frames
+at that edge are 20-38 fps (the tile loads), not the 100+ of the fully-loaded stretch.
+
 In the source tree's `detail` near visual the anchor's far-tile layer read 0/47 (its near mesh covers those tiles);
 the distant land itself was built as `bldpack` geotiles, 0.01-5 s each, and the drive's road lead/backlog is the
 near-streaming measure. The bulk far restore (`farfin3`) was exercised by its unit tests, not by this detail-mode
