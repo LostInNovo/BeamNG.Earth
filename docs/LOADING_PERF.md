@@ -40,6 +40,12 @@ that tile's key — naming the tile's level; it is not a grid validation. With t
 (795 `farfin3` side files from one cold field), so a remaining `0 of N` means the pose/anchor frame or the texture
 px differs from the kept tile, not that the shape is bad. A same-anchor reload is the test of the bulk restore.
 
+**Same-frame warm reload (2026-12-05):** the restore chunks put back **28/32, 57/96, 58/96 and 50/53** tiles in
+2-5 s each (find 0.2-2.9 s, write 1.4-2.6 s); the whole 474-tile far field was ready in **81.19 s** (build median
+1335 ms) against **407 s** cold. That is the `farfin3` fix doing its job: the earlier `0 of 32` was a different
+anchor frame, where none of the kept tiles exist. The per-tile `far` cache still serves anything the bulk restore
+misses.
+
 ## 2. The far field was 537 tiles
 
 The launcher could pass `--far-radius` (server argument). The default radius is ~166 km; the development run asked
