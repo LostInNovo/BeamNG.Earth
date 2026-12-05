@@ -34,12 +34,11 @@ anchor and the lookup could stall for 84 s under memory pressure. The kind is no
 rebuilt tile also always replaces its kept shape (`blockworker._keep_fin`): skipping the store when the key existed
 is what kept a rejected shape for ever.
 
-**Still open (found after the sides fix):** with 795 `farfin3` side files kept, the native restore still rejects
-the shapes (`0 of 32 ... {'L-1 shape': 23, 'L0 shape': 9}`, `L1`/`L2` for other levels). The `farfin` key holds the
-tile's own key (frame, level, layout, px) but not the shape's LOD grid, so a shape whose grid differs is found and
-refused. The bulk restore is therefore not yet effective; warm fields fall back to the per-tile `far` cache (which
-works). The next fix is to put the built grid shape, or a shape-format version bumped with the native check, into
-`farrestore.key`, and keep `farfield.built_shape` and `earthfast`'s `restore_batches` in step.
+**What `L-1 shape` actually means (found in the native source):** `native/earthfast/src/host/restore_tiles.rs`
+prints that reason when `far_restore_find` returned **None** for the tile — there is no kept `farfin` item under
+that tile's key — naming the tile's level; it is not a grid validation. With the sides fix the items are stored
+(795 `farfin3` side files from one cold field), so a remaining `0 of N` means the pose/anchor frame or the texture
+px differs from the kept tile, not that the shape is bad. A same-anchor reload is the test of the bulk restore.
 
 ## 2. The far field was 537 tiles
 
