@@ -94,6 +94,12 @@ python tools/stress_fast.py --out C:\Users\Novo\Downloads\BeamNGearth\stress_fas
 The summary reports fps, p95/p99, frames over 50/100 ms, average/peak km/h, peak backlog and the road lead
 (`lead_road_p10_m`: how far ahead the road tiles were ready; 0 means no road under the car at that poll).
 
+**Result (2026-12-05, patched source, A14/Glen Fruin, 14 GB, guards off):** peak **139.8 km/h** on a 406 m
+straight (chord deviation 3 m). The 16 polls at >=120 km/h had **992-1344 m of road ready ahead** and backlog
+**0**; the whole run averaged 107.5 fps, p95 13.4 ms. One crash at 31.6 s just past the straight (the road bends;
+the deck/edge guards were off by design), then the car stopped. That is the no-slowdown-for-load test: the
+streamer kept ahead; what stopped the car was the road, not the loading.
+
 Cold A14/M9 evidence: the first cold road geotiles dominate, not the far field. On the M9 at 56.14,-3.92 the first
 geotile took 392.5 s (powerlines 199.5 s, items 88.1 s, build_tile 67.4 s): a cold motorway block is hours of
 powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the drive load the next blocks.
