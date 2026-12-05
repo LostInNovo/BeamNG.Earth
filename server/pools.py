@@ -735,14 +735,20 @@ EXTRA_IDLE_S = float(os.environ.get("BNGE_POOL_EXTRA_IDLE_S", "") or 60.0)
 REAP_CHECK_S = 5.0
 
 
-def burst_fits(name, n):
-    """Is there room under the server's memory limit for n more processes of pool name (budget.ROOM_MB, POOL_MB: the
-    watchdog's last check; each as big as the pool's biggest one)? True without a limit or before a check."""
+def burst_room(name, n):
+    """How many more processes (up to n) fit under the server's memory limit for pool name (budget.ROOM_MB, POOL_MB:
+    the watchdog's last check; each as big as the pool's biggest one). n without a limit or before a check: a partial
+    burst is better than none (a big-RAM box under a lower cap could start no extras at all when only two fit)."""
     import budget
     room, mb = budget.ROOM_MB, budget.POOL_MB.get(name)
     if room is None or not mb:
-        return True
-    return room >= n * mb
+        return n
+    return max(0, min(int(n), int(room // mb)))
+
+
+def burst_fits(name, n):
+    """Is there room under the server's memory limit for n more processes of pool name (see burst_room)?"""
+    return burst_room(name, n) >= n
 
 
 class ElasticPool:
@@ -786,15 +792,16 @@ class ElasticPool:
         if not self.extra_n or self.base.inflight < self.base_n or self._within_base():
             return self.base.submit(fn, *args, **kwargs)
         with self._lock:            # (the reaper stops them under it: never a submit to a pool shut down)
-            if self.extra is None and not burst_fits(self.name, self.extra_n):
-                # (nor a burst that would take the server over its memory limit: its processes as big as the base's;
-                # checked here, under the lock the reaper detaches them with)
-                return self.base.submit(fn, *args, **kwargs)
             if self.extra is None:
-                self.extra = RespawningPool(self.name, self.extra_n, *self._args, **self._kwargs)
+                n = burst_room(self.name, self.extra_n)
+                if n <= 0:
+                    # (nor a burst that would take the server over its memory limit: its processes as big as the
+                    # base's; checked here, under the lock the reaper detaches them with)
+                    return self.base.submit(fn, *args, **kwargs)
+                self.extra = RespawningPool(self.name, n, *self._args, **self._kwargs)
                 self.extra_starts += 1
-                log.info("%s: %d more processes for a burst (they stop after %.0f s without a job)", self.name,
-                         self.extra_n, self.idle_s)
+                log.info("%s: %d more processes for a burst (of %d; they stop after %.0f s without a job)",
+                         self.name, n, self.extra_n, self.idle_s)
             self._idle_since = None
             return self.extra.submit(fn, *args, **kwargs)
 

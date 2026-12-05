@@ -151,6 +151,11 @@ powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the 
   it is cached by (map-data object, buildings).
 - **Far worker imagery set** 96 -> 192 decoded tiles: one far texture reads 9-16 source tiles and 96 thrashed the
   set on a cold field; ~300-500 MB a worker, inside the 14 GB cap.
+- **Elastic pool partial bursts** (`pools.burst_room`): a burst used to start only if *all* its extras fit under
+  the memory limit; now it starts `min(extra_n, room // mb)` of them (a big-RAM box under a lower cap could start
+  none when two fit). Each extra is still the pool's biggest process estimate, conservatively.
+- **Fast pre-cache thread count** (`areas.FAST_THREADS`) comes from `BNGE_PRECACHE_THREADS` (the launchers' own
+  setting) instead of a fixed 24, so a 14-core budget runs 14 steps, not 24.
 
 ## Cold vs warm stress test
 

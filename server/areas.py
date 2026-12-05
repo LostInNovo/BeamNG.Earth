@@ -88,7 +88,8 @@ PIN_EVERY_S = 600.0         # the pinned bytes counted again after this (and aft
 MAPDATA_DL_BYTES = 6e6      # downloaded per new cell, all its layers (Overture's row groups are ~9.5 MB; neighbours
                             # share them)
 REQUEST_S = 0.35            # one request at a time
-FAST_THREADS = 24           # fast mode: a data phase's steps at once (each host still at its netfetch max_conc)
+FAST_THREADS = max(1, int(os.environ.get("BNGE_PRECACHE_THREADS", "24")))   # fast mode: a data phase's steps at
+                            # once (each host still at its netfetch max_conc); the pre-cache launcher's own setting
 # Idle mode (the slow mode's downloads, which were one request at a time: "pre caching is super slow", Windows, 2026-12-03):
 # while the player is not driving, the data and lidar steps run this many at once (each host still at its netfetch caps
 # and the predownload share of its day, every step still through _gate: nothing runs while live work is in flight). While
