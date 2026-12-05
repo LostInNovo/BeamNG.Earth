@@ -740,7 +740,26 @@ def _write(path, data):
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "wb") as f:
         f.write(data)
-    os.replace(tmp, path)
+    # (Windows: another process reading the destination, or an antivirus scanning the fresh temp, can hold either
+    # file open for a moment and make os.replace fail with ERROR_ACCESS_DENIED. Retry briefly; a 0-byte ".absent"
+    # marker that still cannot be renamed is best-effort (the manifest is absent either way) and must not end a
+    # whole area pass, which is what happened on the a14 resume, 2026-12-05.)
+    for attempt in range(6):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 5:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                if path.endswith(".absent"):
+                    log.warning("decisions: %s left unwritten (another process holds it)",
+                                os.path.basename(path))
+                    return
+                raise
+            time.sleep(0.02 * (attempt + 1))
 
 
 # --- on-demand builds ----------------------------------------------------------------------------------------------
