@@ -268,6 +268,7 @@ def main():
             lua("local v=getPlayerVehicle(0); if v then v:queueLuaCommand('obj:setDamage(0)') "
                 "v:queueLuaCommand('obj:requestReset(RESET_PHYSICS)') end return 1")
             time.sleep(2)
+            last_target = None      # (the old target was the crash site: pick a fresh run)
             next_retarget = 0
         time.sleep(1)
 
