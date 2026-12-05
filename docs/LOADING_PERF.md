@@ -113,7 +113,10 @@ powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the 
 
 - **Graded far tiles**: the graded cap was sized from the whole far pool (`workers * GRADED_SHARE`), so on a big
   machine it reserved 5 slots of the 3 that may actually run while driving; graded tiles wait 6-25 s on map data.
-  It now sizes from `min(workers, far_limit())`.
+  It now sizes from `min(workers, far_limit())`. The first form called `self.far_limit()` inside
+  `Connection._stream` (the far pump) where `self` is the connection, not the server: the AttributeError killed
+  the pump and `far_done` never came (test_credits timeouts; the source world stuck at far 0/47). It is
+  `self.s.far_limit()`; test_credits is the regression gate for it.
 - **Generated-ground memo**: `genground.FAR_SQ_MAX` 32 -> 96. One 1024 m square feeds many adjacent far tiles; at 32
   a cold field re-rendered the forest floor/canopy for its neighbours (~70-100 MB a worker at 96).
 - **Fast pre-cache pool**: sized from `BNGE_SERVER_CORES` (the assigned budget) rather than the logical CPU count;
