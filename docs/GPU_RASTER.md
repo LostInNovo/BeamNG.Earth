@@ -58,6 +58,44 @@ figures (15–47×) are with resident buffers, which is what a fused kernel woul
 `earthfast.dem_despike` on any failure. `server/maprasters.py`'s Scottish canopy (`DSM − DTM` per cell band) goes
 through the same function, so a 2048² canopy cell no longer spends ~0.3 s in the filter (and 4096² ~1.2 s).
 
+## Candidate inventory (2026-12-05)
+
+The rule that decides these: a kernel wins on the GPU only when its per-pixel maths is heavy enough to pay the
+upload/download, or when several steps are **fused** so the arrays never leave the device. Small elementwise passes
+lose to Rust/ISPC on the CPU.
+
+| Pass | Where | Why it is / is not a candidate |
+|---|---|---|
+| BC7 terrain base photo | `imagery` → `bc7` | **already GPU** |
+| Seam detection (36 angles) | `colormatch` | **already GPU** (34–54×) |
+| Canopy DSM−DTM + despike | `lidarscot` / `lidarbc` | **already GPU** (despike; ~3–4× warm, transfer-bound) |
+| Far-texture BC1 blocks + mips | `imagery.encode_dds` / `bc1fast.rs` | **not a candidate: tried and reverted.** The docstring records that ISPC on the CPU beats the GPU round trip (“no GPU here since 287”). |
+| DEM blend | `dem._blend` (Rust) | no: ~3 ms per 512² tile; transfer would dominate |
+| LiDAR / DEM COG sampling | `lidarscot`, `dem` | no: compressed-block decode and network are the cost, not the sampling maths |
+| Ground shading / relight (`gen_ground_pair`, `gg_relight`) | `genground.rs`, `ggshade.rs` | **best remaining candidate**: 0.4–2.5 s of CPU per 512² far tile, per-pixel noise / sun sweep / unsharp; the input is ~1 MB. Worth a fused GPU prototype. |
+| Region masks, box/region means | `gg_regions`, `ggshade` | possible (separable box sums, morphology), but transfer-heavy unless fused into the shading pass |
+| Land-cover / vegetation masks | `landcover`, `vegmask`, `natural` | possible; small rasters, transfer likely wins for the CPU |
+| Snow fields | `snowground`, `snowpack`, `snowfield` | possible; optional (winter) and raster-shaped |
+| Deshadow / shadow maps | `deshadow.rs` | possible; raster sweep, measure first |
+| Cliff / terrain shading | `cliff*`, `terrainblock` | mostly geometry; only the raster shading parts are GPU-shaped |
+| Road / tree topology, junctions, grading, deck seating, route planning | `roadsys`, `grading`, `decks`, `junctions`, `areas` | **no**: branchy, pointer-heavy, sequential graph work |
+| Overture / OSM parsing, parquet row groups | `overture`, `osm*` | no: I/O and parsing |
+| Network, COG ranges, disk cache | `netfetch`, `rangeread` | no GPU work at all |
+
+### What that means for “make preloading fast”
+
+The far-tile log makes the split visible:
+
+```text
+genground: far render 512 px in 4088 ms (process cpu 734 ms): inputs 3547 ms, gen_ground_pair 434 ms
+genground: far render 512 px in 5468 ms (process cpu 828 ms): inputs 3604 ms, gen_ground_pair 1299 ms
+```
+
+Even if the shading kernel became free, the wall time is dominated by **inputs** (network, DEM/imagery, other
+workers) and by road/tree topology. The preload speed-up comes from the FAST profile (cores, RAM, CIP accepted,
+decisions fix), not from the GPU. The GPU can remove the 0.4–2.5 s shading tail and smooth the far field while
+driving; it cannot remove the input waits or the road graph.
+
 ## What is not worth moving
 
 * **Road / building topology** (Overture parsing, junctions, level ranges, grading, bridge seating) is branchy,
