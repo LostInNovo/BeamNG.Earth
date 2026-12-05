@@ -62,6 +62,10 @@ import math
 import os
 from dataclasses import dataclass, replace
 
+# This module's code builds the far tiles alone (revisit.kind_closures): a change here moves the far kinds' keys,
+# never the roads', their plans or the cell facts.
+KINDS = ("far", "fargeo", "bldfar", "bldsky", "brfar", "farfin2")
+
 import numpy as np
 from PIL import Image
 

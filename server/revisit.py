@@ -51,6 +51,7 @@ _START = int(time.time())
 
 _faults = [0]
 _code = []
+_kind_code = {}         # kind -> its code key (code_key(kind)); cleared with _code (tests)
 _lock = threading.Lock()
 
 
@@ -325,6 +326,12 @@ def scope_short():
 
 _PRODUCES = re.compile(r"\brevisit\.(?:key|load|store)\(|\b_revisit_tile\(")
 _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)[\w.]*[ \t]+import\b|import[ \t]+([^#\n]+))", re.M)
+# The kinds a module's revisit.key calls name (a literal kind), and a module that serves only some kinds
+# (`KINDS = ("far", ...)`): such a module is left out of every other kind's code fingerprint, so a far-only edit
+# (a far tile's restore format, its builder) does not make the roads and their plans a first visit again.
+_KIND_CALL = re.compile(r"""revisit\.(?:key|format_key|load|has|locate)\(\s*["']([a-z0-9_]+)["']""")
+_KINDS_DECL = re.compile(r"^[ \t]*KINDS\s*=\s*\(([^)]*)\)", re.M)
+_QUOTED = re.compile(r"""["']([a-z0-9_]+)["']""")
 
 
 # Modules that change how items are kept, not what they hold: left out of the key (a change of the pack format keeps
@@ -361,10 +368,74 @@ def source_closure(here):
     return sorted(f"{m}.py" for m in seen)
 
 
-def source_id(here):
-    """The fingerprint of source_closure's files and the native module (a packaged app's REVISIT_ID, tools/build_app.py)."""
+def _imported(src):
+    """The server modules named by src's imports (module level and inside functions)."""
+    out = set()
+    for a, b in _IMPORT.findall(src):
+        for n in ([a] if a else [p.strip().split(" ")[0].split(".")[0] for p in b.split(",")]):
+            if n:
+                out.add(n)
+    return out
+
+
+_kind_sources = {}
+
+
+def kind_closures(here):
+    """{kind: [file names]}: the code each cached kind depends on. The modules that name the kind (revisit.key's
+    literal) and every module they import, but a module that declares `KINDS = (...)` serves only those kinds and is
+    left out of the others (farrestore: the far tiles' restore format; farfield: the far tiles' builder). So editing a
+    far-only module changes the far items' keys alone: the roads, their plans and the cell facts stay warm. A kind
+    with no producer in the tree falls back to source_closure (the whole tree: never wrongly warm)."""
+    key = os.path.abspath(here)
+    got = _kind_sources.get(key)
+    if got is not None:
+        return got
+    srcs = {}
+    for name in os.listdir(here):
+        if name.endswith(".py"):
+            try:
+                with open(os.path.join(here, name), encoding="utf-8") as f:
+                    srcs[name[:-3]] = f.read()
+            except (OSError, UnicodeDecodeError):
+                pass
+    producers, imports, scoped = {}, {}, {}
+    for m, src in srcs.items():
+        imports[m] = _imported(src)
+        mdecl = _KINDS_DECL.search(src)
+        if mdecl:
+            scoped[m] = frozenset(_QUOTED.findall(mdecl.group(1)))
+        if m != "revisit" and _PRODUCES.search(src):
+            producers[m] = set(_KIND_CALL.findall(src)) | set(scoped.get(m, ()))
+    out = {}
+    for kind in sorted({k for ks in producers.values() for k in ks}):
+        seen = set()
+        todo = [m for m, ks in producers.items() if kind in ks]
+        while todo:
+            m = todo.pop()
+            if m in seen or m not in srcs:
+                continue
+            seen.add(m)
+            for n in imports.get(m, ()):
+                if n in seen or n not in srcs or n in STORAGE_ONLY:
+                    continue
+                d = scoped.get(n)
+                if d is not None and kind not in d:
+                    continue
+                todo.append(n)
+        seen.add("revisit")
+        out[kind] = sorted(f"{m}.py" for m in seen)
+    _kind_sources[key] = out
+    return out
+
+
+def source_id(here, kind=None):
+    """The fingerprint of the code a kind's items depend on (kind_closures; None: source_closure) and the native module
+    (a packaged app's REVISIT_ID, tools/build_app.py)."""
     h = hashlib.sha1()
-    names = source_closure(here) + sorted(n for n in os.listdir(here) if n.startswith("earthfast"))
+    names = (source_closure(here) if kind is None else
+             kind_closures(here).get(kind) or source_closure(here))
+    names = names + sorted(n for n in os.listdir(here) if n.startswith("earthfast"))
     for name in names:
         try:
             with open(os.path.join(here, name), "rb") as f:
@@ -732,9 +803,10 @@ def keyed_value(k, v):
     return f"{k}={v}" if n is None else f"{k}={v}@v{n}"
 
 
-def code_key():
-    """A hash of the code the cached items depend on (source_id; a packaged app's REVISIT_ID, written by its build) and
-    the build switches (BNE_*), once per process."""
+def code_key(kind=None):
+    """A hash of the code a kind's cached items depend on (source_id(kind); a packaged app's REVISIT_ID, written by its
+    build) and the build switches (BNE_*), once per process and kind. None: the whole tree (the default key, the
+    generation's, the map's cache view). A far-only edit moves the far kinds' keys, not the roads'."""
     with _lock:
         if not _code:
             here = os.path.dirname(os.path.abspath(__file__))
@@ -761,7 +833,36 @@ def code_key():
             if SIM_BUMP:            # (tests, measurements: an update's new code without one)
                 h.update(f"sim={SIM_BUMP}".encode())
             _code.append(h.hexdigest()[:16])
-        return _code[0]
+        if kind is None:
+            return _code[0]
+        got = _kind_code.get(kind)
+        if got is None:
+            here = os.path.dirname(os.path.abspath(__file__))
+            h = hashlib.sha1()
+            ids = None
+            try:
+                with open(os.path.join(here, "REVISIT_IDS"), encoding="utf-8") as f:
+                    ids = json.load(f)
+            except (OSError, ValueError):
+                pass
+            if isinstance(ids, dict) and isinstance(ids.get(kind), str):
+                h.update(f"kind:{kind}\0{ids[kind]}".encode())
+            else:
+                try:
+                    with open(os.path.join(here, "REVISIT_ID"), "rb") as f:
+                        h.update(b"REVISIT_ID\0" + f.read())
+                except OSError:
+                    h.update(source_id(here, kind).encode())
+            for k in sorted(os.environ):
+                if keyed_env(k):
+                    h.update(keyed_value(k, os.environ[k]).encode())
+            import heightmap
+            if heightmap.SQUARE != 1.0:
+                h.update(f"square={heightmap.SQUARE:g}".encode())
+            if SIM_BUMP:
+                h.update(f"sim={SIM_BUMP}".encode())
+            got = _kind_code[kind] = h.hexdigest()[:16]
+        return got
 
 
 def _key(kind, code, parts):
@@ -772,7 +873,7 @@ def key(kind, *parts):
     """The cache key of an item: its kind, what it was built from (the anchor's lat/lon, the tile, the settings) and
     the code. In a stale() scope the keys the item had under the older generations are remembered beside it (_alias):
     load / has / locate fall back to them."""
-    k = _key(kind, code_key(), parts)
+    k = _key(kind, code_key(kind), parts)
     ctx = getattr(_tl, "stale", None)
     if ctx is not None and kind in STALE_KINDS:
         _alias(kind, k, parts, ctx[0])
@@ -876,10 +977,13 @@ def format_key(kind, fmt, *parts):
 
 def current_codes():
     """The sidecar code values of items this server reads: its code_key and the format markers (the plans' always:
-    they are stored by the road processes, the map's cache view asks in the main one)."""
+    they are stored by the road processes, the map's cache view asks in the main one). The per-kind codes too: a
+    far-only edit moves those keys alone (code_key(kind))."""
     import plancache
     format_marker("plans", plancache.plans_format())
-    return {code_key(), *_formats.values()}
+    here = os.path.dirname(os.path.abspath(__file__))
+    kinds = kind_closures(here)
+    return {code_key(), *(code_key(k) for k in kinds), *_formats.values()}
 
 
 # ---- the older versions shown while the current one is built (2026-11-13) ---------------------------------------------

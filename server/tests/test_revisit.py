@@ -222,6 +222,40 @@ class RevisitTest(unittest.TestCase):
         self.assertIn(revisit.format_marker("plans", plancache.plans_format()), codes)
 
 
+class KindCodeTest(unittest.TestCase):
+    """A far-only module is left out of the roads' code fingerprint: editing it moves the far items' keys alone
+    (revisit.kind_closures; the far field's restore format once made every place's roads a first visit again)."""
+
+    def test_far_only_modules_are_out_of_the_roads_closure(self):
+        kc = revisit.kind_closures(os.path.dirname(os.path.abspath(revisit.__file__)))
+        self.assertIn("roads", kc)
+        self.assertIn("far", kc)
+        self.assertIn("farfin2", kc)
+        self.assertNotIn("farrestore.py", kc["roads"])
+        self.assertNotIn("farfield.py", kc["roads"])
+        self.assertIn("farrestore.py", kc["farfin2"])
+        self.assertIn("farfield.py", kc["far"])
+
+    def test_a_far_only_edit_moves_the_far_fingerprint_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            def write(name, text):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            write("revisit.py", "")
+            write("shared.py", "X = 1\n")
+            write("both.py", "import revisit\nimport shared\nimport faronly\n"
+                             "def roads():\n    return revisit.key('roads', 1)\n"
+                             "def far():\n    return revisit.key('far', 1)\n")
+            write("faronly.py", "KINDS = ('far',)\ndef g():\n    return 1\n")
+            roads0, far0 = revisit.source_id(d, "roads"), revisit.source_id(d, "far")
+            self.assertNotIn("faronly.py", revisit.kind_closures(d)["roads"])
+            self.assertIn("faronly.py", revisit.kind_closures(d)["far"])
+            write("faronly.py", "KINDS = ('far',)\ndef g():\n    return 2\n")
+            revisit._kind_sources.clear()
+            self.assertEqual(revisit.source_id(d, "roads"), roads0)
+            self.assertNotEqual(revisit.source_id(d, "far"), far0)
+
+
 class FrameKeyTest(unittest.TestCase):
     """An item built in an anchor's frame is keyed by that frame exactly (revisit.frame_parts). MeshDrive64Test l2_bad
     in the gates (2026-11-07 to 11-26): the drive's rebase anchor, the car's spot, lands a few 1e-7 degrees from the

@@ -35,6 +35,9 @@ NATIVE = 270
 # shape because the stale key existed: the far field was rebuilt at every anchor for ever. The kind bump makes the
 # stale items invisible; the rebuilt ones are current. A proper key would include the grid shape.)
 KIND = "farfin2"
+# (this module's code serves this kind alone: revisit.kind_closures. A far-restore format change must not make the
+# roads and their plans a first visit again)
+KINDS = ("farfin2",)
 ON = os.environ.get("BNGE_FAR_RESTORE", "on") != "off"
 RESTORE_THREADS = max(1, min(4, (os.cpu_count() or 2) // 2))
 CHUNK = 96              # tiles a native call puts back (the nearest first: the game gets them as each chunk is done)

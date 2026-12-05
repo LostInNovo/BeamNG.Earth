@@ -210,6 +210,13 @@ def pyinstaller(work, ico, onefile, ver=None, boot=None):
     with open(os.path.join(work, "REVISIT_ID"), "w", encoding="ascii") as f:
         f.write(revisit.source_id(server))
     cmd += ["--add-data", f"{os.path.join(work, 'REVISIT_ID')}{SEP}."]
+    # Per-kind fingerprints (revisit.kind_closures): a far-only edit moves the far items' keys alone, so the roads and
+    # their plans stay warm in a packaged app too (code_key(kind)).
+    import json
+    with open(os.path.join(work, "REVISIT_IDS"), "w", encoding="utf-8") as f:
+        json.dump({k: revisit.source_id(server, k) for k in revisit.kind_closures(server)},
+                  f, sort_keys=True)
+    cmd += ["--add-data", f"{os.path.join(work, 'REVISIT_IDS')}{SEP}."]
     # the AVX-512 targets of the numpy this app bundles (npyguard: held back on an AVX-512 CPU), from that numpy
     # itself; the release workflow then runs the built executable's --check-numpy (numpy imports with them, -W error)
     import json

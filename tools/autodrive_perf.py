@@ -97,8 +97,11 @@ PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 
 
 def _procs():
-    """{pid: (ppid, cmdline)} of every process."""
+    """{pid: (ppid, cmdline)} of every process. Linux only: on Windows the game's own polls are the measurement (a
+    per-second WMI query would perturb the very frames it samples)."""
     out = {}
+    if not os.path.isdir("/proc"):
+        return out
     for d in os.listdir("/proc"):
         if not d.isdigit():
             continue
