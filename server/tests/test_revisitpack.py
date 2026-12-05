@@ -41,6 +41,21 @@ class PackTest(unittest.TestCase):
     def packdir(self):
         return os.path.join(self.cache, "revisit", rp.SUBDIR)
 
+    def test_only_the_kinds_asked_for_are_loaded(self):
+        """The per-kind index: a fresh process loads the kind it asks for alone (the side .ix file), not the
+        cache's every kind."""
+        st = rp.store_for(self.cache)
+        st.put("far", "f" * 40, b"far item")
+        st.put("roadsg", "r" * 40, b"road item")
+        rp.reset()                      # (a new process: everything from the files)
+        st = rp.store_for(self.cache)
+        self.assertIsNone(st.get("far", "r" * 40))          # (the other kind's key: loads far only)
+        self.assertIn(rp.kind_tag("far"), st.index)
+        self.assertNotIn(rp.kind_tag("roadsg"), st.index)
+        self.assertEqual(st.get("roadsg", "r" * 40), b"road item")
+        self.assertIn(rp.kind_tag("roadsg"), st.index)
+        self.assertEqual(st.index_size, 1 + len(st.index[rp.kind_tag("roadsg")]))
+
     def test_round_trip_and_codecs(self):
         st = rp.store_for(self.cache)
         text = json.dumps([{"a": i, "b": "road" * 5} for i in range(2000)]).encode()
