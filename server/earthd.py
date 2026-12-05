@@ -12606,7 +12606,7 @@ class Connection:
             # (graded tiles: at most GRADED_SHARE of the workers that may actually run at once, the rest go on to
             # the ungraded ones meanwhile. far_limit() is what the gate allows while driving: sizing from the whole
             # pool let graded tiles (waiting 6-25 s on map data/roads) hold every real driving slot)
-            eff = min(workers, self.far_limit())
+            eff = min(workers, self.s.far_limit())
             g_cap = max(1, int(eff * GRADED_SHARE)) if getattr(self.s, "grading", False) else eff
             if anchor is not None and not self.teleport_pending and self.first_ramp is None and \
                     hasattr(self.s, "maybe_restore"):
