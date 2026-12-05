@@ -1574,17 +1574,34 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                          cacheable=seat is None or seat.cacheable)
 
 
+_md_versions_cache = {}
+_md_versions_lock = threading.Lock()
+
+
 def _md_versions(buildings=False):
     """The map data's versions (revisit keys); buildings: with the OSM building years' and colours' identities too (the
-    tiles that draw buildings: osmyears.identity, osmcolours.identity, MapData.versions(buildings=True))."""
+    tiles that draw buildings: osmyears.identity, osmcolours.identity, MapData.versions(buildings=True)).
+
+    Memoized per process and map-data object: every far tile and its restore lookup, and every road tile, asked for
+    the same versions; the releases are fixed for the session (the pinned CIP build), and MapData.versions builds a
+    dict and asks several identity functions each time."""
     md = getattr(_st(), "md", None)     # (the server's own process too: _square_disk)
     if md is None:
         return None
+    key = (id(md), bool(buildings))
+    with _md_versions_lock:
+        got = _md_versions_cache.get(key)
+    if got is not None:
+        return got
     if not buildings:
-        return md.versions()
-    import osmcolours
-    import osmyears
-    return dict(md.versions(), osmyears=osmyears.identity(md), osmcolours=osmcolours.identity(md))
+        got = md.versions()
+    else:
+        import osmcolours
+        import osmyears
+        got = dict(md.versions(), osmyears=osmyears.identity(md), osmcolours=osmcolours.identity(md))
+    with _md_versions_lock:
+        _md_versions_cache[key] = got
+    return got
 
 
 def _nyc_key(frame, box, cache_dir=None):
