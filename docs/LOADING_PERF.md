@@ -34,6 +34,13 @@ anchor and the lookup could stall for 84 s under memory pressure. The kind is no
 rebuilt tile also always replaces its kept shape (`blockworker._keep_fin`): skipping the store when the key existed
 is what kept a rejected shape for ever.
 
+**Still open (found after the sides fix):** with 795 `farfin3` side files kept, the native restore still rejects
+the shapes (`0 of 32 ... {'L-1 shape': 23, 'L0 shape': 9}`, `L1`/`L2` for other levels). The `farfin` key holds the
+tile's own key (frame, level, layout, px) but not the shape's LOD grid, so a shape whose grid differs is found and
+refused. The bulk restore is therefore not yet effective; warm fields fall back to the per-tile `far` cache (which
+works). The next fix is to put the built grid shape, or a shape-format version bumped with the native check, into
+`farrestore.key`, and keep `farfield.built_shape` and `earthfast`'s `restore_batches` in step.
+
 ## 2. The far field was 537 tiles
 
 The launcher could pass `--far-radius` (server argument). The default radius is ~166 km; the development run asked
