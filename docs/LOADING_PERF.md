@@ -50,7 +50,7 @@ for 537 tiles and could take minutes under memory pressure. The fixed launchers 
 - **14 GB** server limit for driving (10 GB and 11 GB were both too tight on a cold rebuild: at 11 GB the server
   reached 13.2 GB, a road-tile worker hit 1461 MB against its 1083 MB ceiling and was replaced mid-job, which stalls
   roads; at 14 GB there are no replacements), 16 GB for Fast pre-cache. 31.9 GB of RAM on the test PC: the game
-  keeps ~5 GB.
+  keeps ~5 GB. The 140 km/h drive ran at 6.9 GB (peak 7.6), 0 sheds, 0 replacements.
 - `--workers 3` for the far-tile pool (the argument's own help: keep <= 3).
 - With 20 processes a 10 GB budget gives ~640 MB per worker; far workers using 1-1.3 GB are shed or replaced, so
   fewer, larger workers are better than many small ones.
@@ -99,6 +99,11 @@ straight (chord deviation 3 m). The 16 polls at >=120 km/h had **992-1344 m of r
 **0**; the whole run averaged 107.5 fps, p95 13.4 ms. One crash at 31.6 s just past the straight (the road bends;
 the deck/edge guards were off by design), then the car stopped. That is the no-slowdown-for-load test: the
 streamer kept ahead; what stopped the car was the road, not the loading.
+
+In the source tree's `detail` near visual the anchor's far-tile layer read 0/47 (its near mesh covers those tiles);
+the distant land itself was built as `bldpack` geotiles, 0.01-5 s each, and the drive's road lead/backlog is the
+near-streaming measure. The bulk far restore (`farfin3`) was exercised by its unit tests, not by this detail-mode
+drive (the mod does not request the anchor far tiles there).
 
 Cold A14/M9 evidence: the first cold road geotiles dominate, not the far field. On the M9 at 56.14,-3.92 the first
 geotile took 392.5 s (powerlines 199.5 s, items 88.1 s, build_tile 67.4 s): a cold motorway block is hours of
