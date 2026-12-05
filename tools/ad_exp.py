@@ -40,16 +40,36 @@ def set_ai(mode, speed):
 
 
 def teleport(lat, lon):
-    return lua(r"""
+    """Teleport, then keep the car on the surface: the height sampled before the uncached ground exists can be
+    hundreds of metres off (-1343 m against a 126 m surface at the first stress point), and the car then floats or
+    falls through the void until the terrain arrives."""
+    r = lua(r"""
 local v = getPlayerVehicle(0)
 local st = beamngEarth_core and beamngEarth_core._state and beamngEarth_core._state()
 local a = st and st.anchor
 if not (v and a and a.geodeticToEnu) then return 'no anchor' end
 local x, y = a:geodeticToEnu(%r, %r, 0)
 local z = be:getSurfaceHeightBelow(vec3(x, y, 1000))
-spawn.safeTeleport(v, vec3(x, y, ((z and z > -1e6) and z or 0) + 0.5), quatFromDir(vec3(1,0,0), vec3(0,0,1)))
+spawn.safeTeleport(v, vec3(x, y, ((z and z > -1e6) and z or 0) + 2), quatFromDir(vec3(1,0,0), vec3(0,0,1)))
 return 'teleported'
 """ % (lat, lon))
+    for _ in range(60):
+        s = lua(r"""
+local v = getPlayerVehicle(0)
+if not v then return 'no veh' end
+local p = v:getPosition()
+local z = be:getSurfaceHeightBelow(vec3(p.x, p.y, 1000))
+if not z or z < -1e6 then return 'wait' end
+if math.abs(p.z - z) > 3 then
+  spawn.safeTeleport(v, vec3(p.x, p.y, z + 2), quatFromDir(vec3(1,0,0), vec3(0,0,1)))
+  return 'lift'
+end
+return 'ok'
+""")
+        if s in ("ok", "no veh"):
+            return r + " / " + s
+        time.sleep(1.0)
+    return r + " / unsettled"
 
 
 def summarize(rows):

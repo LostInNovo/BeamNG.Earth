@@ -27,12 +27,16 @@ def lua(code):
 
 
 def status():
+    """Progress from beamngEarth_core._state(): status() itself returns nil while a level reloads, _state() keeps
+    the loadProgress (far / roads / trees) and the server backlog."""
     try:
         return json.loads(lua(
-            "local s=beamngEarth_core and beamngEarth_core.status(); if not s then return '{}' end "
-            "return jsonEncode({done=s.far and s.far.done and true or false, status=tostring(s.status or ''), "
-            "backlog=tonumber(s.serverBacklog) or 0, "
-            "far=s.loadProgress and s.loadProgress.far or nil, roads=s.loadProgress and s.loadProgress.roads or nil, "
+            "local s=beamngEarth_core and beamngEarth_core._state and beamngEarth_core._state(); "
+            "if not s then return '{}' end "
+            "local far=s.loadProgress and s.loadProgress.far; local st=tostring(s.status or ''); "
+            "local done=(far and far[2] and far[2] > 0 and far[1] >= 0.9*far[2]) or not st:lower():find('loading'); "
+            "return jsonEncode({done=done, status=st, backlog=tonumber(s.serverBacklog) or 0, far=far, "
+            "roads=s.loadProgress and s.loadProgress.roads or nil, "
             "trees=s.loadProgress and s.loadProgress.trees or nil})"))
     except Exception:
         return {"done": False, "status": "no status", "backlog": 0}
