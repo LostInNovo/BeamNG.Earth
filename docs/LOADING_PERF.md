@@ -160,6 +160,12 @@ powerline/OSM work, so the 140 km/h test runs on a warm area (A14) and lets the 
   before `far_gate` is taken. A missing photo used to be downloaded inside the gate and held one of the three
   driving slots for the whole download; the tile's own fetch then hits the imagery cache. Global tiles keep their
   Mercator-frame fetch in the worker.
+- **Far import picker** (`farfield.lua` `peekImport`): the queued group tiles are scored and sorted once per
+  frame/camera/queue tail, then the imports pop from the sorted list; the old form rescored every queued tile on
+  every import (several a frame in a cover, O(n^2)). Settings that move the order reset the cache.
+- **Road walk picker** (`roads.lua` `nextWalk`): each queue entry is scored once per player/direction/view and
+  its result reused while the caller removes entries one at a time; the old form rescored the whole queue after
+  every mesh. An entry whose `what`/`renderOnly` or whose tile was not there yet is scored again.
 
 ## Cold vs warm stress test
 

@@ -1470,6 +1470,12 @@ end
 -- imports them (~0.7 textured tiles per frame): in server order the ground the car drives onto
 -- would wait behind distant tiles for seconds (the old anchor's or a coarser tile showing
 -- meanwhile). Terrain mode keeps the server's order (v1.2).
+-- The scored order of the main queue, kept for one frame and one camera (the same id/px/queue tail):
+-- peekImport used to score every queued tile on every import, and a cover imports several a frame, so a
+-- queue of hundreds was scored hundreds of times. The camera moves between frames, so the order is scanned
+-- again; within the frame imports only remove entries, and the list skips those.
+local peekKey, peekSorted = nil, nil
+
 local function peekImport(cam)
   while mH <= mT do
     local inst = mainQ[mH]
@@ -1481,42 +1487,54 @@ local function peekImport(cam)
     if not meshLayout() or not cam then return mainQ[mH], true end
     -- nearest the camera first; outside its view cone a tile counts VIEW_PENALTY times as far (squared here), so
     -- what is on screen fills first (server/farfield.py view_distance, the same cone)
-    local fx, fy = cam.fx or 0, cam.fy or 0
-    local fn = sqrt(fx * fx + fy * fy)
-    local cosmax
-    if fn > 0.2 then
-      fx, fy = fx / fn, fy / fn
-      local half = deg(atan(tan(rad(cam.fovDeg or 60) / 2) * 16 / 9)) + M.VIEW_MARGIN_DEG
-      cosmax = math.cos(rad(min(half, M.VIEW_MAX_DEG)))
-    end
-    local pen2 = M.VIEW_PENALTY * M.VIEW_PENALTY
-    local cov2 = M.COVERED_PENALTY * M.COVERED_PENALTY
     local screen = M.SCREEN_ORDER and blockShown()   -- (mesh mode: the tiles are the near ground, nearest first)
-    local best, bd = nil, huge
-    for i = mH, mT do
-      local inst = mainQ[i]
-      if pending[inst.key] == inst and inst.queued then
-        local dx = max(inst.x0 - cam.x, 0, cam.x - inst.x1)
-        local dy = max(inst.y0 - cam.y, 0, cam.y - inst.y1)
-        local d = dx * dx + dy * dy
-        if screen then
-          -- by its size on screen (2026-11-13): distance over edge, so the coarse tiles of the horizon come with the
-          -- near ones of the same apparent size instead of after every near tile; a tile under the shown block
-          -- (hidden or sunk there) after the seen ones
-          local s = max(inst.x1 - inst.x0, inst.y1 - inst.y0, 1)
-          d = d / (s * s)
-          if d == 0 then d = 1e-6 * (s * s) / 65536 end   -- (tiles round the camera: finest first, as by distance)
-          if coverOf(inst) == 'interior' then d = (d + 1) * cov2 end
-        end
-        if cosmax and d > 0 then
-          local cx, cy = (inst.x0 + inst.x1) / 2 - cam.x, (inst.y0 + inst.y1) / 2 - cam.y
-          local r = sqrt(cx * cx + cy * cy)
-          if r > inst.x1 - inst.x0 and (cx * fx + cy * fy) / r < cosmax then d = d * pen2 end
-        end
-        if d < bd then best, bd = inst, d end
+    local key = (cam.x or 0) .. '|' .. (cam.y or 0) .. '|' .. (cam.fx or 0) .. '|' .. (cam.fy or 0) .. '|' ..
+                (cam.fovDeg or 60) .. '|' .. tostring(screen) .. '|' .. mT .. '|' ..
+                tostring(M.SCREEN_ORDER) .. '|' .. tostring(M.VIEW_PENALTY) .. '|' ..
+                tostring(M.COVERED_PENALTY) .. '|' .. tostring(M.VIEW_MARGIN_DEG) .. '|' .. tostring(M.VIEW_MAX_DEG)
+    if peekKey ~= key then
+      local fx, fy = cam.fx or 0, cam.fy or 0
+      local fn = sqrt(fx * fx + fy * fy)
+      local cosmax
+      if fn > 0.2 then
+        fx, fy = fx / fn, fy / fn
+        local half = deg(atan(tan(rad(cam.fovDeg or 60) / 2) * 16 / 9)) + M.VIEW_MARGIN_DEG
+        cosmax = math.cos(rad(min(half, M.VIEW_MAX_DEG)))
       end
+      local pen2 = M.VIEW_PENALTY * M.VIEW_PENALTY
+      local cov2 = M.COVERED_PENALTY * M.COVERED_PENALTY
+      local list = {}
+      for i = mH, mT do
+        local inst = mainQ[i]
+        if pending[inst.key] == inst and inst.queued then
+          local dx = max(inst.x0 - cam.x, 0, cam.x - inst.x1)
+          local dy = max(inst.y0 - cam.y, 0, cam.y - inst.y1)
+          local d = dx * dx + dy * dy
+          if screen then
+            -- by its size on screen (2026-11-13): distance over edge, so the coarse tiles of the horizon come with the
+            -- near ones of the same apparent size instead of after every near tile; a tile under the shown block
+            -- (hidden or sunk there) after the seen ones
+            local s = max(inst.x1 - inst.x0, inst.y1 - inst.y0, 1)
+            d = d / (s * s)
+            if d == 0 then d = 1e-6 * (s * s) / 65536 end   -- (tiles round the camera: finest first, as by distance)
+            if coverOf(inst) == 'interior' then d = (d + 1) * cov2 end
+          end
+          if cosmax and d > 0 then
+            local cx, cy = (inst.x0 + inst.x1) / 2 - cam.x, (inst.y0 + inst.y1) / 2 - cam.y
+            local r = sqrt(cx * cx + cy * cy)
+            if r > inst.x1 - inst.x0 and (cx * fx + cy * fy) / r < cosmax then d = d * pen2 end
+          end
+          list[#list + 1] = { inst = inst, d = d, i = i }
+        end
+      end
+      table.sort(list, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.i < b.i end)
+      peekKey, peekSorted = key, list
     end
-    return best, true
+    for k = 1, #peekSorted do
+      local inst = peekSorted[k].inst
+      if pending[inst.key] == inst and inst.queued then return inst, true end
+    end
+    return nil, true
   end
   while pH <= pT do
     local inst = preQ[pH]

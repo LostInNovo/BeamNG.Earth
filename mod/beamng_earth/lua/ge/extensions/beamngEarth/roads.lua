@@ -3468,44 +3468,69 @@ local function walkCentre(t, what)
   return x, y
 end
 
+-- One entry's score: k (the governed order key, after the render/drive adjustments) and near (its unadjusted
+-- distance while it is not behind the car, for the DUE test). The formulas are nextWalk's own.
+local function walkScored(p, dir, e)
+  local t = tiles[e.key]
+  local k = 1e9
+  local behind = false
+  if t and t.cx then
+    local cx, cy = walkCentre(t, e.what)
+    local dx, dy = cx - p.x, cy - p.y
+    k = math.sqrt(dx * dx + dy * dy)
+    if dir then         -- moving: by the way along the path ahead, sideways counting SIDE_PENALTY times (the server's
+      local along = dx * dir.x + dy * dir.y               -- roads.path_key); behind the car after all of those
+      local side = math.abs(dx * dir.y - dy * dir.x)
+      if along < -M.TILE_M / 2 then k, behind = k * 3 + M.LEAD_MAX_M, true     -- (its centre half a tile behind: left behind)
+      elseif M.DECK_PIECE_SET[e.what] then k = k + (M.SIDE_PENALTY - 1) * side
+      else k = math.max(0, along) + M.SIDE_PENALTY * math.max(0, side - M.TILE_M / 2) end
+    end
+    if viewAt and (e.renderOnly or e.what == 'wire') then
+      local vx, vy = t.cx - viewAt.x, t.cy - viewAt.y
+      local kv = math.sqrt(vx * vx + vy * vy)
+      if kv < k then k, behind = kv, false end
+    end
+  end
+  local near = (not behind) and k or nil
+  if (e.renderOnly or e.what == 'wire') and e.what ~= 'deck' and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
+    k = k + (M.RENDER_AFTER_M or 1e6)
+  end
+  if M.DECK_PIECE_SET[e.what] then
+    k = k - M.DRIVE_FIRST_M
+  elseif not e.renderOnly and (e.what == 'deck' or e.what == 'tunnel') then
+    k = math.max(0, k - M.DRIVE_FIRST_M)
+  end
+  return k, near, t and t.cx ~= nil
+end
+
 -- Also returns the governor key and the nearest mesh before the rendering penalty (the DUE test).
+-- Each entry is scored once per player/dir/view (walkScore); nextWalk is called again after every mesh it
+-- removes, and the old form rescored the whole queue each time (O(n^2) in a cover). An entry whose tile is
+-- not there yet is not cached: it is scored again when the tile arrives.
+local walkScoreKey, walkScore = nil, nil
+
 function M.nextWalk(q)
   if #q == 0 then return 1 end
   local p = playerNow()
   if not p then return 1 end
   local dir = orderDir
+  local key = p.x .. '|' .. p.y .. '|' .. (dir and dir.x or 'n') .. '|' .. (dir and dir.y or 'n') .. '|' ..
+              (viewAt and viewAt.x or 'n') .. '|' .. (viewAt and viewAt.y or 'n') .. '|' ..
+              tostring(M.SURFACE_FIRST) .. '|' .. tostring(M.RENDER_AFTER_M) .. '|' ..
+              tostring(M.SIDE_PENALTY) .. '|' .. tostring(M.DRIVE_FIRST_M) .. '|' ..
+              tostring(M.LEAD_MAX_M) .. '|' .. tostring(M.TILE_M)
+  if key ~= walkScoreKey then walkScoreKey, walkScore = key, {} end
   local best, bestKey, nearest = 1, math.huge, nil
   for i, e in ipairs(q) do
-    local t = tiles[e.key]
-    local k = 1e9
-    local behind = false
-    if t and t.cx then
-      local cx, cy = walkCentre(t, e.what)
-      local dx, dy = cx - p.x, cy - p.y
-      k = math.sqrt(dx * dx + dy * dy)
-      if dir then         -- moving: by the way along the path ahead, sideways counting SIDE_PENALTY times (the server's
-        local along = dx * dir.x + dy * dir.y               -- roads.path_key); behind the car after all of those
-        local side = math.abs(dx * dir.y - dy * dir.x)
-        if along < -M.TILE_M / 2 then k, behind = k * 3 + M.LEAD_MAX_M, true     -- (its centre half a tile behind: left behind)
-        elseif M.DECK_PIECE_SET[e.what] then k = k + (M.SIDE_PENALTY - 1) * side
-        else k = math.max(0, along) + M.SIDE_PENALTY * math.max(0, side - M.TILE_M / 2) end
-      end
-      if viewAt and (e.renderOnly or e.what == 'wire') then
-        local vx, vy = t.cx - viewAt.x, t.cy - viewAt.y
-        local kv = math.sqrt(vx * vx + vy * vy)
-        if kv < k then k, behind = kv, false end
-      end
+    local s = walkScore[e]
+    if s and (s.what ~= e.what or s.renderOnly ~= e.renderOnly) then s = nil end   -- (a test or a streamer changed it)
+    if not s then
+      local k, near, ready = walkScored(p, dir, e)
+      s = { k = k, near = near, what = e.what, renderOnly = e.renderOnly }
+      if ready then walkScore[e] = s end
     end
-    if not behind and (not nearest or k < nearest) then nearest = k end
-    if (e.renderOnly or e.what == 'wire') and e.what ~= 'deck' and not (M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')) then
-      k = k + (M.RENDER_AFTER_M or 1e6)
-    end
-    if M.DECK_PIECE_SET[e.what] then
-      k = k - M.DRIVE_FIRST_M
-    elseif not e.renderOnly and (e.what == 'deck' or e.what == 'tunnel') then
-      k = math.max(0, k - M.DRIVE_FIRST_M)
-    end
-    if k < bestKey then best, bestKey = i, k end
+    if not nearest or (s.near and s.near < nearest) then nearest = s.near or nearest end
+    if s.k < bestKey then best, bestKey = i, s.k end
   end
   return best, bestKey, nearest
 end
