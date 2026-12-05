@@ -40,10 +40,24 @@ for 537 tiles and could take minutes under memory pressure. The fixed launchers 
 
 ## 3. Memory / worker layout
 
-- 10 GB server limit for driving (the game keeps ~5 GB), 16 GB for Fast pre-cache.
+- **11 GB** server limit for driving (10 GB was too tight: far-tile workers reached 1046 MB against a 985 MB
+  ceiling and the watchdog replaced them mid-job, stalling the far field at 121/491; with 11 GB there are no
+  replacements and the backlog fell from 379 to 38 at the same point), 16 GB for Fast pre-cache.
 - `--workers 3` for the far-tile pool (the argument's own help: keep <= 3).
 - With 20 processes a 10 GB budget gives ~640 MB per worker; far workers using 1-1.3 GB are shed or replaced, so
   fewer, larger workers are better than many small ones.
+
+## 4. Code updates invalidate the pre-cache
+
+The revisit cache's signature includes the server modules' code hash. Any edit to `server/*.py` (even a comment in
+one module) makes every previously done area “done with other cache formats or plan inputs”, so roads, plans and
+far shapes are rebuilt on the next load. The a14 world pass is the fast way to redo that on the final build:
+
+```text
+close the game, run Run built exe (Pre-cache FAST, GPU fix).bat, then Pre-cache → Fast + Build world 0.4 km
+```
+
+Do the code edits first, then the pre-cache: one rebuild, not one per experiment.
 
 ## Cold vs warm stress test
 
