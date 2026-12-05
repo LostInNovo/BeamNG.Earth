@@ -24,6 +24,9 @@ The `precache-fixes` branch holds the local fixes used for those regions:
    Remote Sensing Portal's `srsp-open-data` bucket, read by COG ranges and cached; index in
    `server/lidarscot_index.json.gz`, reader in `server/lidarscot.py`, a `roadz` `scot` source for the
    map's ground/bridge lines, docs in `docs/SCOTLAND_LIDAR.md`.
+7. **Loading speed** — the far-field cache kind `farfin2` (the old `farfin` shapes were rejected as `L-1 shape`
+   and `keep()` then skipped storing new ones, so every anchor rebuilt ~463 tiles), a 90 km `--far-radius` in the
+   launchers, and the cold/warm stress harness in `tools/ad_stress.py`; docs in `docs/LOADING_PERF.md`.
 
 These are local workarounds, not upstream releases. See `LOCAL-FIX.md` for the details and revert
 instructions, and the two upstream issues for the real fixes.
