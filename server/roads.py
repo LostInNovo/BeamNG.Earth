@@ -5088,6 +5088,9 @@ DECK_BROW_OVER_M = 0.05         # m the brow stands over its higher end
 DECK_BROW_MAX_SLOPE = 0.08      # m/m: the approach's slope read at the lower end, no more than this
 DECK_BROW_MIN_RISE_M = 0.2      # m: a deck whose ends are closer in height than this is left as it is
 DECK_BROW_KEEP_M = 0.15         # m the new deck may stand under the solved one where something crosses under it
+DECK_BROW_MAX_GRADE = 0.08      # m/m: ... nor one that climbs more than this on average: the brow packs the whole rise into the deck's first
+                                # third, so a 24 m deck 4.4 m higher at one end became a 50 % wedge at that end (the A82 near Glenachulish,
+                                # the user, 2026-12-07: "it is just straight and smooth"); such a deck keeps the solver's line
 DECK_BROW_MIN_GRADE = 0.03      # m/m: a deck whose straight line between its ends climbs less than this (average) has no brow: it
                                 # already runs as gently as its approaches (a 14 m deck on the A85 at the Bridge of Awe, 0.3 m
                                 # between its ends, 2 %, rose 0.3 m in its first 3 m, a 7-10 % ramp onto its flat top; the user,
@@ -5113,6 +5116,8 @@ def brow_deck(line, z, ground_fn, lift, crossings=()):
         # dipped 0.2 m between its abutments at Lochawe, 2026-12-06. Only ever raised: its clearances stand.)
         line_z = z[0] + (z[-1] - z[0]) * s / max(L, 1e-9)
         return np.maximum(z, line_z) if (line_z - z).max() > 0.02 else z
+    if abs(float(z[-1] - z[0])) > DECK_BROW_MAX_GRADE * L:
+        return z
     flip = z[-1] < z[0]                              # (the lower end is the first, else the last: walk from it)
     t = (L - s) if flip else s
     zl, zh = (float(z[-1]), float(z[0])) if flip else (float(z[0]), float(z[-1]))

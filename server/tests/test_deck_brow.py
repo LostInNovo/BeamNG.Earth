@@ -70,6 +70,12 @@ class BrowTest(unittest.TestCase):
         z = -0.30 + 0.27 * s / 14.0
         np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.022), 0.05), z)
 
+    def test_a_steep_deck_keeps_the_solvers_line(self):
+        """A 24 m deck 4.4 m higher at one end (the A82 near Glenachulish): the brow made a 50 % wedge at its low end."""
+        line = deck(12, 24.0)
+        z = -4.5 + 4.4 * line[:, 0] / 24.0
+        np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.09), 0.05), z)
+
 
 if __name__ == "__main__":
     unittest.main()
