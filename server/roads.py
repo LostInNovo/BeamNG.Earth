@@ -4931,11 +4931,69 @@ def mate_deck(line, z, ground_fn, lift):
     return curve
 
 
+# A deck that climbs to a brow a third of the way along it, then runs level or falls a little to its other end: how many
+# of Scotland's old road bridges lie, the road rising onto the bridge and its crest near the first third (Lochawe's A85
+# rail bridge, the user, 2026-12-06: "up hill till like 1/3 of the bridge when you drive onto it"). The deck solver's
+# straight line between its ends climbs the whole length and the real brow is lost. BNE_DECK_BROW=on (off by default).
+DECK_BROW = os.environ.get("BNE_DECK_BROW", "off") == "on"
+DECK_BROW_AT = 1.0 / 3.0        # the brow's place along the deck, from its lower end
+DECK_BROW_OVER_M = 0.05         # m the brow stands over its higher end
+DECK_BROW_MAX_SLOPE = 0.08      # m/m: the approach's slope read at the lower end, no more than this
+DECK_BROW_MIN_RISE_M = 0.2      # m: a deck whose ends are closer in height than this is left as it is
+DECK_BROW_KEEP_M = 0.15         # m the new deck may stand under the solved one where something crosses under it
+
+
+def brow_deck(line, z, ground_fn, lift, crossings=()):
+    """z (the deck's heights along line (k, 2)) as two cubic pieces: from its lower end at the approach's slope up to a
+    brow DECK_BROW_AT of the way along (level there, DECK_BROW_OVER_M over the higher end), then down to the higher end
+    (level). Heights at the two ends are z's. z itself where the deck is short or long (4..DECK_MATE_MAX_M), its ends
+    are within DECK_BROW_MIN_RISE_M, the new deck would stand under the ground it crosses over or more than
+    DECK_BROW_KEEP_M under the solved one at a crossing. Pure given ground_fn."""
+    xy = np.asarray(line, np.float64)[:, :2]
+    z = np.asarray(z, np.float64)
+    if len(xy) < 2 or len(z) != len(xy) or not np.isfinite(z[[0, -1]]).all():
+        return z
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    L = float(s[-1])
+    if L < 8.0 or L > DECK_MATE_MAX_M or abs(float(z[-1] - z[0])) < DECK_BROW_MIN_RISE_M:
+        return z
+    flip = z[-1] < z[0]                              # (the lower end is the first, else the last: walk from it)
+    t = (L - s) if flip else s
+    zl, zh = (float(z[-1]), float(z[0])) if flip else (float(z[0]), float(z[-1]))
+    o = np.array([xy[-1], xy[-1] + (xy[-1] - xy[-2]) / max(float(dnp.hypot(*(xy[-1] - xy[-2]))), 1e-9) * DECK_MATE_SLOPE_AT]
+                 if flip else [xy[0], xy[0] + (xy[0] - xy[1]) / max(float(dnp.hypot(*(xy[0] - xy[1]))), 1e-9) * DECK_MATE_SLOPE_AT])
+    g = np.asarray(ground_fn(np.vstack([o, xy])), np.float64)
+    if not np.isfinite(g[:2]).all():
+        return z
+    m0 = float(np.clip((g[0] - g[1]) / DECK_MATE_SLOPE_AT, 0.0, DECK_BROW_MAX_SLOPE))
+    a = DECK_BROW_AT * L
+    zb = zh + DECK_BROW_OVER_M
+
+    def hermite(x, x0, x1, y0, y1, m0_, m1_):
+        u = (x - x0) / (x1 - x0)
+        return ((2 * u**3 - 3 * u**2 + 1) * y0 + (u**3 - 2 * u**2 + u) * (x1 - x0) * m0_
+                + (-2 * u**3 + 3 * u**2) * y1 + (u**3 - u**2) * (x1 - x0) * m1_)
+    new = np.where(t <= a, hermite(np.minimum(t, a), 0.0, a, zl, zb, m0, 0.0), hermite(np.maximum(t, a), a, L, zb, zh, 0.0, 0.0))
+    under = g[2:]
+    inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)
+    if np.isfinite(under[inner]).all() and (new[inner] < under[inner] + lift - 1e-6).any():
+        return z
+    for cr in crossings:
+        if int(cr[0]) == 0 and (float(np.interp(float(cr[1]), s, new)) < float(np.interp(float(cr[1]), s, z)) - DECK_BROW_KEEP_M):
+            return z
+    return new
+
+
 def _mate_decks(lines, zs, ground_fn, crossings, lift):
-    """deck_profile's result with mate_deck on a lone short deck that nothing crosses under."""
-    if not DECK_MATE or len(lines) != 1 or len(crossings) or zs is None or len(zs) != 1:
+    """deck_profile's result with the deck smoothing on a lone short deck: mate_deck where nothing crosses under it,
+    brow_deck (BNE_DECK_BROW) otherwise too."""
+    if len(lines) != 1 or zs is None or len(zs) != 1:
         return zs
     lift = DECK_CLEAR if lift is None else lift
+    if DECK_BROW:
+        return [brow_deck(lines[0], zs[0], ground_fn, lift, crossings)]
+    if not DECK_MATE or len(crossings):
+        return zs
     return [mate_deck(lines[0], zs[0], ground_fn, lift)]
 
 

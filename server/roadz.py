@@ -92,8 +92,9 @@ TLM_CELLS = "tlm1"          # the "tlm" source's cell folder and the tag of the 
                             # with a new cut of its cells (another release, other rules), so that old ones are not read
 SCOT_ON = os.environ.get("BNE_ROADZ_SCOT", "on") != "off"       # Scotland's DTM/DSM road lines (lidarscot.py)
 SCOT_BOUNDS = lidarscot.SCOTLAND
-SCOT_CELLS = "scot3"        # the "scot" source's cell folder and plan tag (scot_tags): bump when its heights change
+SCOT_CELLS = "scot4"        # the "scot" source's cell folder and plan tag (scot_tags): bump when its heights change
 SCOT_STEP_M = 4.0           # the map's road lines are read at the LiDAR at least this often
+SCOT_DECK_OUT_M = (3.0, 5.0, 7.0)   # m outside a bridge's end where the road's ground is read for the deck's end heights
 # the "hk" source's cell folder (<source> above) and the tag of the plans made with it (hk_tags): changed with its
 # heights, so that cells and plans kept under the old one are not read (hk / hk1: a deck the median of 15 DSM reads
 # across it; hk2: the one surface deck_lidar finds in the DSM pixels round its line; hk3: the lines asked for to
@@ -1467,10 +1468,11 @@ class RoadZ:
 
     def _scot(self, key):
         """The cell's Lines of Scotland's road heights: the map's ground parts at the DTM, sampled from
-        lidarscot.py; level 0, on our DEM's datum (corrected). Bridge decks are left to the usual rule (straight
-        between their ends): the surface model reads whatever is on top at each point, and along the A85's rail bridge
-        at Lochawe that was tree crowns 6 m over the deck and the railway 5 m under it, a wavy deck (2026-12-06). Real
-        deck heights would need the classified point clouds, which are not read."""
+        lidarscot.py; level 0, on our DEM's datum (corrected). A bridge deck (level 1) runs straight between the road's
+        own heights just outside its two ends (the DTM at SCOT_DECK_OUT_M past each end along the road): the surface
+        model reads whatever is on top at each point, and along the A85's rail bridge at Lochawe that was tree crowns
+        6 m over the deck and the railway 5 m under it, a wavy deck (2026-12-06), and the bare earth under a bridge
+        is the cutting, not the deck. The classified point clouds, which would give real decks, are not read."""
         import roads
         if self.scot is None or self.md is None:
             raise _NoProduct
@@ -1485,13 +1487,14 @@ class RoadZ:
         for i in range(len(feats)):
             rng_i = roads.level_ranges(feats, i)
             name = str(names[i]) if names is not None and len(names) > i else ""
-            for want, level in (("ground", 0),):
+            for want, level in (("ground", 0), ("bridge", 1)):
                 for ring in roads._parts_by_level_new(feats, i, want, rng_i):
                     # (the map's vertices are tens of metres apart on a straight: read only there, every crest and
                     # dip between two of them became a straight ramp)
                     ll = densify(ring, SCOT_STEP_M)
                     if len(ll) >= 2:
                         parts[level].append((ll, name))
+        deck_rows = self._scot_decks(parts.pop(1, []))
         rows = []
         for level, got_parts in parts.items():
             if not got_parts:
@@ -1505,7 +1508,35 @@ class RoadZ:
             for (ll, name), z in zip(got_parts, np.split(z_all, ends[:-1])):
                 if np.isfinite(z).sum() >= 2:
                     rows.append((ll, z, level, "", name))
-        return Lines.build(rows, corrected=True)
+        return Lines.build(rows + deck_rows, corrected=True)
+
+    def _scot_decks(self, decks):
+        """[(lonlat, z, 1, "", name)] for bridge parts decks [(lonlat (k, 2), name)]: z straight between the DTM's height
+        a few metres outside each end, along the road's own direction there; none where either end has no LiDAR."""
+        if not decks:
+            return []
+        k = np.cos(np.radians(float(decks[0][0][0, 1])))
+        probes = []
+        for ll, _name in decks:
+            for end, nxt in ((0, 1), (-1, -2)):
+                d = ll[end] - ll[nxt]
+                d = d / max(float(np.hypot(d[0] * k, d[1])), 1e-12)
+                m_per_deg = np.array([111320.0 * k, 110540.0])
+                for out in SCOT_DECK_OUT_M:
+                    probes.append(ll[end] + d * out / m_per_deg)
+        probes = np.array(probes)
+        got = self.scot.sample(probes[:, 1], probes[:, 0], "dtm")
+        if got is None:
+            return []
+        h = np.where(got[1], got[0], np.nan).reshape(len(decks), 2, len(SCOT_DECK_OUT_M))
+        rows = []
+        for (ll, name), ends in zip(decks, h):
+            if not np.isfinite(ends).any(axis=1).all():
+                continue
+            z0, z1 = (float(np.nanmedian(e)) for e in ends)
+            s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(ll * np.array([k * 111320.0, 110540.0]), axis=0).T))]
+            rows.append((ll, z0 + (z1 - z0) * s / max(float(s[-1]), 1e-9), 1, "", name))
+        return rows
 
     def _gap_candidates(self, key):
         """roads.lidar_gap_candidates of the cell whose deck end (the line's first point) lies in its box: [(fid, lonlat

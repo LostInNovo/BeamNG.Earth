@@ -73,6 +73,21 @@ class ScotSourceTest(unittest.TestCase):
         ln = rz._scot(mapcells.CellKey(14, 7990, 4980))
         self.assertGreater(float(np.nanmax(ln.z)), 9.0)
 
+    def test_a_deck_runs_between_the_roads_heights_outside_its_ends(self):
+        class Ends(FakeScot):
+            def sample(self, lat, lon, product="dtm", files=None):
+                lon = np.asarray(lon)
+                z = np.where(lon < -3.9305, 100.0, 104.0) + 0 * lon          # 100 m west of the middle, 104 east
+                return z, np.ones(z.shape, bool)
+        rz = roadz.RoadZ(None, object(), FakeMD())
+        rz.scot = Ends()
+        deck = [(np.array([[-3.9310, 56.18], [-3.9300, 56.18]]), "Test road")]
+        (ll, z, level, _ref, _name), = rz._scot_decks(deck)
+        self.assertEqual(level, 1)
+        self.assertAlmostEqual(float(z[0]), 100.0, places=6)
+        self.assertAlmostEqual(float(z[-1]), 104.0, places=6)
+        np.testing.assert_allclose(np.diff(z), (104.0 - 100.0) / (len(z) - 1), atol=1e-6)
+
     def test_bridge_decks_are_not_read_from_the_surface_model(self):
         asked = []
 

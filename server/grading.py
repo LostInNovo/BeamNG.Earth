@@ -857,6 +857,42 @@ def smooth_profile(z, step, sigma):
     return fast._ef.smooth_profile(np.ascontiguousarray(z, np.float64), float(step), float(sigma))
 
 
+# Hilltops kept. The smoothing above averages a crest down (a 3 m hill over 30 m loses 1.2 m under a 12 m Gaussian), and the
+# road then runs flat across where the real one climbs a brow (the user, 2026-12-06: "too much of the hill gets cut off").
+# At each crest of the (median-filtered) profile the road takes the mean of the highest CREST_KEEP of the heights within
+# CREST_WINDOW_M, up to CREST_CAP_M over the smoothed profile, eased in and out: one narrow spike is not a crest (the
+# median took it out) and a slope is not one either. BNE_CREST_KEEP=0.1 turns it on (the share of the heights, 0 = off).
+CREST_KEEP = float(os.environ.get("BNE_CREST_KEEP", "0") or 0)
+CREST_WINDOW_M = float(os.environ.get("BNE_CREST_WINDOW_M", "30"))
+CREST_CAP_M = float(os.environ.get("BNE_CREST_CAP_M", "2.0"))
+
+
+def crest_keep(z, smooth, step, frac=None, window=None, cap=None):
+    """smooth (a profile every `step` m, from z by median and Gaussian) raised at z's crests to the mean of the top `frac` of
+    z's heights within `window` m, by at most `cap` m, the lift eased to nothing over a window's length and at the ends
+    (they keep their heights). z: the median-filtered profile. Pure; numpy."""
+    frac = CREST_KEEP if frac is None else frac
+    window = CREST_WINDOW_M if window is None else window
+    cap = CREST_CAP_M if cap is None else cap
+    z, smooth = np.asarray(z, np.float64), np.asarray(smooth, np.float64)
+    n, half = len(z), int(round(window / 2.0 / step))
+    if frac <= 0 or half < 2 or n < 2 * half + 3:
+        return smooth
+    pad = np.pad(z, half, mode="edge")
+    win = np.lib.stride_tricks.sliding_window_view(pad, 2 * half + 1)          # (n, 2 half + 1)
+    top = np.sort(win, axis=1)[:, -max(1, int(math.ceil(frac * (2 * half + 1)))):].mean(axis=1)
+    crest = (z >= win.max(axis=1) - 1e-9)                                        # the highest of its window
+    lift = np.where(crest, np.clip(top - smooth, 0.0, cap), 0.0)
+    # ease: the lift spreads over a window (its maximum under each crest, falling linearly away from it)
+    out = np.zeros(n)
+    for i in np.flatnonzero(lift > 1e-6):
+        lo, hi = max(0, i - 2 * half), min(n, i + 2 * half + 1)
+        k = np.arange(lo, hi)
+        out[lo:hi] = np.maximum(out[lo:hi], lift[i] * np.clip(1.0 - np.abs(k - i) / (2.0 * half), 0.0, 1.0))
+    edge = np.clip(np.minimum(np.arange(n), np.arange(n)[::-1]) / float(2 * half), 0.0, 1.0)
+    return smooth + out * edge
+
+
 def resample(xy, step):
     """Points every `step` m along a polyline (xy (k, 2)), the last point kept, and their arc lengths."""
     import fast
@@ -1516,8 +1552,11 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
     between the samples. bank_xy: the matching extended geometry, trimmed after the curvature/runoff pass. banked
     False: level across (a roundabout's ring)."""
     built = spec.kind in roadsmod.BUILT
-    zs = smooth_profile(median_profile(z, step, profile_median(spec)), step,
-                        profile_sigma(spec, coarse))[ext[0]:len(z) - ext[1]]
+    med = median_profile(z, step, profile_median(spec))
+    zs = smooth_profile(med, step, profile_sigma(spec, coarse))
+    if CREST_KEEP > 0:
+        zs = crest_keep(med, zs, step)
+    zs = zs[ext[0]:len(z) - ext[1]]
     bumps = dirt_bumps(xy, spec, len(z), ext, step, rough)
     if bumps is not None:                       # (not smoothed again: a pothole's edge is sharp, that is the point)
         damage = bumps[ext[0]:len(z) - ext[1]].copy()
