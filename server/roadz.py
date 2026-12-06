@@ -1497,7 +1497,7 @@ class RoadZ:
         if feats is None or not len(feats):
             return Lines.build([], corrected=True)
         names = feats.attrs.get("name")
-        parts = {0: []}                         # level -> [(lonlat, name)]
+        parts = {0: [], 1: []}                  # level -> [(lonlat, name)]
         for i in range(len(feats)):
             rng_i = roads.level_ranges(feats, i)
             name = str(names[i]) if names is not None and len(names) > i else ""

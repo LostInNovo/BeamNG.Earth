@@ -88,6 +88,24 @@ class ScotSourceTest(unittest.TestCase):
         self.assertAlmostEqual(float(z[-1]), 104.0, places=6)
         np.testing.assert_allclose(np.diff(z), (104.0 - 100.0) / (len(z) - 1), atol=1e-6)
 
+    def test_a_cell_with_a_bridge_reads(self):
+        """A bridge part made the cell's read fail with a KeyError (the level-1 list was missing): no Scottish road cell
+        with a bridge read for a session, 2026-12-06."""
+        from test_roads import features as road_features
+        lines = [[(x, 0.0) for x in np.linspace(-120, 120, 25)]]
+
+        class MD:
+            def cell(self, key, layers=None, kind=None):
+                class C:
+                    layers = {"roads": road_features(lines, ["trunk"], flags=[(0, "is_bridge", 0.4, 0.6)])}
+                return C()
+        rz = roadz.RoadZ(None, object(), MD())
+        rz.scot = FakeScot()
+        ln = rz._scot(mapcells.CellKey(14, 7990, 4980))
+        self.assertGreaterEqual(len(ln), 2)
+        self.assertIn(1, {int(v) for v in ln.level})
+        self.assertIn(0, {int(v) for v in ln.level})
+
     def test_bridge_decks_are_not_read_from_the_surface_model(self):
         asked = []
 
