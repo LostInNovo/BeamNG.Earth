@@ -47,13 +47,15 @@ class MateDeckTest(unittest.TestCase):
         flat = np.linspace(0.0, 0.5, 22)
         np.testing.assert_array_equal(roads.mate_deck(deck(), flat, self.ground(0.012, 0.012, 0.0, 0.5), 1.0), flat)
 
-    def test_only_a_lone_deck_nothing_crosses_under(self):
+    def test_a_deck_with_something_crossing_under_it_is_left(self):
         line = deck()
         z = 1.4 * np.sin(np.pi * line[:, 0] / 42.0)
         g = self.ground(0.0, 0.0, 0.0, 0.0)
         self.assertFalse(np.array_equal(roads._mate_decks([line], [z], g, (), 1.0)[0], z))
         np.testing.assert_array_equal(roads._mate_decks([line], [z], g, [(0, 20.0, 5.0)], 1.0)[0], z)
-        np.testing.assert_array_equal(roads._mate_decks([line, line], [z, z], g, (), 1.0)[0], z)
+        # (parts of one level are each shaped; of different levels, the solver's)
+        self.assertFalse(np.array_equal(roads._mate_decks([line, line], [z, z], g, (), 1.0, [1.0, 1.0])[1], z))
+        np.testing.assert_array_equal(roads._mate_decks([line, line], [z, z], g, (), 1.0, [1.0, 2.0])[0], z)
 
 
 if __name__ == "__main__":

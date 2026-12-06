@@ -3351,6 +3351,10 @@ class Placement:
                         gid = str(g.ids[j])
                         if gid != fid:
                             seen.setdefault((gid, ej), (g, j, ej))
+                if len(seen) > 1:           # (a side road, a track off the abutment: the one of the road's own class goes on)
+                    cls = f.attrs.get("class")
+                    same = [v for v in seen.values() if cls is not None and str(v[0].attrs["class"][v[1]]) == str(cls[i])]
+                    seen = {0: same[0]} if len(same) == 1 else {}
                 if len(seen) != 1:
                     continue
                 g, j, ej = next(iter(seen.values()))
@@ -4967,9 +4971,9 @@ def deck_profile(lines, ground_fn, crossings=(), clear=None, grade=None, lift=No
                              level_clear)
         new = _deck_profile(lines, ground_fn, crossings, clear, grade, lift, levels, widths, pins, crest, fast,
                             level_clear)
-        return _mate_decks(lines, new if _no_worse(lines, base, new) else base, ground_fn, crossings, lift)
+        return _mate_decks(lines, new if _no_worse(lines, base, new) else base, ground_fn, crossings, lift, levels)
     return _mate_decks(lines, _deck_profile(lines, ground_fn, crossings, clear, grade, lift, levels, widths, pins, None,
-                                            fast, level_clear), ground_fn, crossings, lift)
+                                            fast, level_clear), ground_fn, crossings, lift, levels)
 
 
 # A short deck with nothing crossing under it takes one smooth curve between its two end heights, leaving each end at the
@@ -5073,17 +5077,29 @@ def brow_deck(line, z, ground_fn, lift, crossings=()):
     return new
 
 
-def _mate_decks(lines, zs, ground_fn, crossings, lift):
-    """deck_profile's result with the deck smoothing on a lone short deck: mate_deck where nothing crosses under it,
-    brow_deck (BNE_DECK_BROW) otherwise too."""
-    if len(lines) != 1 or zs is None or len(zs) != 1:
+DECK_MATE_PARTS = 4         # a chain of at most this many parts of one level has each part shaped on its own
+
+
+def _mate_decks(lines, zs, ground_fn, crossings, lift, levels=None):
+    """deck_profile's result with the deck smoothing on each short deck part: mate_deck where nothing crosses under it,
+    brow_deck (BNE_DECK_BROW) otherwise too. A chain of parts (the A85's rail bridge at Lochawe is solved with a service
+    road's bridge going off its abutment) is shaped part by part, every part's end heights kept (the joints stay one
+    height); not where the parts stand at different levels (their clearances over each other are the solver's)."""
+    if zs is None or len(zs) != len(lines) or not 1 <= len(lines) <= DECK_MATE_PARTS:
+        return zs
+    if len(lines) > 1 and levels is not None and len({float(v) for v in levels}) > 1:
         return zs
     lift = DECK_CLEAR if lift is None else lift
-    if DECK_BROW:
-        return [brow_deck(lines[0], zs[0], ground_fn, lift, crossings)]
-    if not DECK_MATE or len(crossings):
-        return zs
-    return [mate_deck(lines[0], zs[0], ground_fn, lift)]
+    out = []
+    for k, (ln, z) in enumerate(zip(lines, zs)):
+        mine = [(0,) + tuple(c[1:]) for c in crossings if int(c[0]) == k]
+        if DECK_BROW:
+            out.append(brow_deck(ln, z, ground_fn, lift, mine))
+        elif not DECK_MATE or mine:
+            out.append(z)
+        else:
+            out.append(mate_deck(ln, z, ground_fn, lift))
+    return out
 
 
 def _no_worse(lines, base, new):
@@ -8994,11 +9010,11 @@ class BridgeProfiles:
             log.debug("bridge clearance below %.1f m target: %s; abutment/grade or map constraints prevent full headroom",
                       MIN_BRIDGE_HEADROOM_M, [(comp[i], round(h, 2)) for i, h in deficits[:3]])
         out = final if (ons and not over) else self._observed(comp, pool, lines, zs, pins=pins)
-        if DECK_BROW and len(out) == 1:
+        if DECK_BROW:
             # (the measured deck, lidar's straight run between the ends, replaced the solve's shape in _observed above,
             # so the brow is drawn on what is going out, not on the solve: measured 2026-12-06 at Lochawe, the brow
             # on the solve alone never showed)
-            out = _mate_decks(lines, out, base, required + rails + water, DECK_CLEAR)
+            out = _mate_decks(lines, out, base, required + rails + water, DECK_CLEAR, levels)
         hook = DECK_Z_HOOK
         if hook is not None:
             # (a carriageway's deck: the height its roads and decks were solved for together, grading's
