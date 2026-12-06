@@ -661,7 +661,7 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             full.append(order[-1])
             xy = np.stack([dnp.interp(full, s, p[:, 0]), dnp.interp(full, s, p[:, 1])], 1)
             deck_xy = xy.copy()
-            if placement.on:            # (the AI's lanes where the road tiles draw a placed carriageway's)
+            if placement.active:        # (the AI's lanes where the road tiles draw a placed carriageway's)
                 la_, lo_, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
                 psh = placement.shift(feats, i, lo_, la_, spec, fid)
                 if psh is not None:

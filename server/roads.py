@@ -2946,6 +2946,18 @@ def placement_full(tags, spec):
 
 
 PLACEMENT_SAMPLE_M = 5.0            # m at most between the points a moved line is sampled at (a sparse line's transitions)
+# A bridge and the road it meets are mapped as separate lines whose headings differ where they meet (Lochawe's A85 rail
+# bridge: 54 -> 37 degrees within 6 m at one end, 48 -> 60 at the other, the user 2026-12-06: "the bridge needs to twist
+# like the road"). Both lines keep the joint where it is and leave it along the bisector of their two headings: each is
+# moved sideways by tan(half the turn) x u (1 - u / span)^2, u the distance from the joint (zero at the joint and span m
+# on, the slope there turning its heading half the way): the corner becomes a smooth bend, a few decimetres at most.
+# Only where a deck's end meets a ground road's (or another deck's) end and no other road does. BNE_CORNER_ROUND=off.
+CORNER_ON = os.environ.get("BNE_CORNER_ROUND", "on") not in ("off", "0", "false")
+CORNER_MIN_T = 0.035                # tan(half the turn): under this (4 degrees) the corner is left
+CORNER_MAX_T = 0.5                  # ... over this (53 degrees) it is a real turn, a junction: left
+CORNER_SPAN_M = 16.0                # m each side of the joint
+CORNER_CHORD_M = 6.0                # m along a line its end heading is read over
+CORNER_SHARE = 0.45                 # share of either line's length the span may take
 
 
 def _against(feats, i, t):
@@ -3023,12 +3035,13 @@ def _with_tunnels(full, tunnels):
     return sorted(out)
 
 
-def placement_shift(feats, i, lon, lat, spec, joints=()):
+def placement_shift(feats, i, lon, lat, spec, joints=(), corners=()):
     """Per point (lon, lat arrays on feature i) the lateral shift (m, + left of its geometry: offset_polyline's) that
     puts its lanes where placement=* says (_part_shift per lane-tag part, lane_tag_parts), eased between parts of
     different shifts (smoothstep, PLACEMENT_EASE_*), plus its joints' ((lon, lat, span m, delta m), ...: Placement.joints)
-    deltas, each smoothstepped from its whole at the joint to none span m from it as taper_widths runs a width; None
-    where nothing moves it. Pure."""
+    deltas, each smoothstepped from its whole at the joint to none span m from it as taper_widths runs a width, plus
+    its corners' ((lon, lat, span m, k), ...: Placement.corners) k u (1 - u / span)^2 at u m from each; None where
+    nothing moves it. Pure."""
     parts = lane_tag_parts(feats, i)
     if spec is None:
         return None
@@ -3038,7 +3051,8 @@ def placement_shift(feats, i, lon, lat, spec, joints=()):
     tunnels = [(float(a0), float(b0)) for a0, b0, kind in level_ranges(feats, i) if kind == "tunnel"] if placed else []
     full = _with_tunnels(full, tunnels) if tunnels else [(a, b, d, False) for a, b, d in full]
     joints = [j for j in joints or () if j[2] > 0 and abs(j[3]) > 1e-9]
-    if not placed and not joints:
+    corners = [c for c in corners or () if c[2] > 0 and abs(c[3]) > 1e-9]
+    if not placed and not joints and not corners:
         return None
     lon, lat = np.asarray(lon, np.float64).ravel(), np.asarray(lat, np.float64).ravel()
     out = np.zeros(lon.shape)
@@ -3079,6 +3093,9 @@ def placement_shift(feats, i, lon, lat, spec, joints=()):
         d = dnp.hypot((lon - jlon) * 111320.0 * dmath.cos(math.radians(jlat)), (lat - jlat) * 110540.0)
         t = np.clip(d / span, 0.0, 1.0)
         out += np.where(d < span, delta * (1.0 - t * t * (3.0 - 2.0 * t)), 0.0)
+    for clon, clat, span, k in corners:
+        d = dnp.hypot((lon - clon) * 111320.0 * dmath.cos(math.radians(clat)), (lat - clat) * 110540.0)
+        out += np.where(d < span, k * d * (1.0 - d / span) ** 2, 0.0)
     return out
 
 
@@ -3149,6 +3166,29 @@ def _deck_end(feats, i, e):
     return any(kind == "bridge" and (a0 <= 1e-3 if e == 0 else b0 >= 1 - 1e-3) for a0, b0, kind in level_ranges(feats, i))
 
 
+def _corner_dir(f, i, e):
+    """(unit vector (east, north) from feature i's end e into the line, to its point CORNER_CHORD_M along it (at most
+    half its length); the line's length m), or None for a line under 2 m."""
+    a, b = f.coord_off[f.ring_off[f.part_off[i]]], f.coord_off[f.ring_off[f.part_off[i + 1]]]
+    line = np.asarray(f.lonlat[a:b], np.float64)
+    if len(line) < 2:
+        return None
+    if e:
+        line = line[::-1]
+    d = np.c_[(line[:, 0] - line[0, 0]) * 111320.0 * dmath.cos(math.radians(float(line[0, 1]))),
+              (line[:, 1] - line[0, 1]) * 110540.0]
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(d, axis=0).T))]
+    total = float(s[-1])
+    if total < 2.0:
+        return None
+    j = min(int(np.searchsorted(s, min(CORNER_CHORD_M, 0.5 * total))), len(s) - 1)
+    v = d[j]
+    n = float(dnp.hypot(v[0], v[1]))
+    if n < 1e-6:
+        return None
+    return v / n, total
+
+
 class Placement:
     """Where placement=* moves the roads of a set of cells (placement_context): a placed carriageway's lanes where its
     tags put them (placement_shift), and at a joint where it meets one other road end to end, both roads' centres run
@@ -3162,8 +3202,10 @@ class Placement:
         self.cells = [f for f in (cells or ()) if f is not None and len(f)]
         self.args = (urban_fn, widths, bool(left_hand))
         self.on = any(_placement_rows(f) for f in self.cells)
+        self.active = self.on or CORNER_ON      # (a line may move: a placed one's, a corner's)
         self.copies = copies_of(self.cells) if self.on else None
         self._index = None
+        self._cmemo = {}            # (id(feats), row, fid) -> corners
         self._jmemo = {}            # (id(feats), row, fid) -> joints (ring asks moves and shift: each asked them again)
 
     def _ends(self):
@@ -3288,20 +3330,67 @@ class Placement:
             out.append((float(p[0]), float(p[1]), span, delta))
         return tuple(out)
 
+    def corners(self, f, i, fid):
+        """Feature i's corners ((lon, lat, span m, k), ...) for placement_shift: each end of it where it meets one other
+        road end to end, one of the two on a deck and the other not, and the two headings turn by CORNER_MIN_T ..
+        CORNER_MAX_T (tan of half the turn): both lines leave the joint along its bisector (CORNER_*). () none."""
+        if not CORNER_ON:
+            return ()
+        key = (id(f), i, fid)
+        got = self._cmemo.get(key)
+        if got is not None:
+            return got
+        out = []
+        ends = _end_index(f)[1][i]
+        if ends is not None and ends[0] != ends[1]:
+            for e in (0, 1):
+                mine_deck = _deck_end(f, i, e)
+                seen = {}
+                for g in self.cells:
+                    for j, ej in _end_index(g)[0].get(ends[e], ()):
+                        gid = str(g.ids[j])
+                        if gid != fid:
+                            seen.setdefault((gid, ej), (g, j, ej))
+                if len(seen) != 1:
+                    continue
+                g, j, ej = next(iter(seen.values()))
+                if _deck_end(g, j, ej) == mine_deck or _tunnel_end(f, i, e) or _tunnel_end(g, j, ej):
+                    continue
+                if bridge_specs(g)[j] is None and road_specs(g, *self.args)[j] is None:
+                    continue
+                df, dg = _corner_dir(f, i, e), _corner_dir(g, j, ej)
+                if df is None or dg is None:
+                    continue
+                a_in, b_out = -df[0], dg[0]         # (the path f -> joint -> g: toward the joint along f, away along g)
+                cross = float(a_in[0] * b_out[1] - a_in[1] * b_out[0])
+                dot = float(a_in[0] * b_out[0] + a_in[1] * b_out[1])
+                if 1.0 + dot < 1e-6:
+                    continue
+                t = cross / (1.0 + dot)             # (tan of half the left turn)
+                if not CORNER_MIN_T <= abs(t) <= CORNER_MAX_T:
+                    continue
+                a, b = f.coord_off[f.ring_off[f.part_off[i]]], f.coord_off[f.ring_off[f.part_off[i + 1]]]
+                p = f.lonlat[a:b][-1 if e else 0]
+                span = min(CORNER_SPAN_M, CORNER_SHARE * df[1], CORNER_SHARE * dg[1])
+                # (f is the path's first line: digitised along it when its end is the last point)
+                out.append((float(p[0]), float(p[1]), float(span), (1.0 if e else -1.0) * -t))
+        got = self._cmemo[key] = tuple(out)
+        return got
+
     def shift(self, f, i, lon, lat, spec, fid=None):
-        """placement_shift of feature i with its joints (spec: the ring's, its bridge spec on its deck); None where
-        nothing moves it."""
-        if not self.on or spec is None:
+        """placement_shift of feature i with its joints and corners (spec: the ring's, its bridge spec on its deck);
+        None where nothing moves it."""
+        if not self.active or spec is None:
             return None
         fid = str(f.ids[i]) if fid is None else str(fid)
-        return placement_shift(f, i, lon, lat, spec, self.joints(f, i, fid))
+        return placement_shift(f, i, lon, lat, spec, self.joints(f, i, fid), self.corners(f, i, fid))
 
     def moves(self, f, i, spec, fid=None):
         """Whether anything moves feature i (a placed part or a joint's delta): its lines are then sampled densely."""
-        if not self.on or spec is None:
+        if not self.active or spec is None:
             return False
         fid = str(f.ids[i]) if fid is None else str(fid)
-        return bool(self.joints(f, i, fid)) or is_placed(f, i, spec)
+        return bool(self.joints(f, i, fid)) or bool(self.corners(f, i, fid)) or (self.on and is_placed(f, i, spec))
 
     def dense(self, f, i, xy, spec, fid=None):
         """xy (k, d: metres) with points every PLACEMENT_SAMPLE_M where something moves feature i (its shift changes
@@ -3312,7 +3401,7 @@ class Placement:
         """ring (lon / lat (k, 2), a piece of feature i; spec: the piece's, its bridge spec on its deck) moved by its
         shift, in frame's metres, sampled every PLACEMENT_SAMPLE_M (dense); ring itself where nothing moves it."""
         ring = np.asarray(ring, np.float64)
-        if not self.on or len(ring) < 2 or not self.moves(f, i, spec, fid):
+        if not self.active or len(ring) < 2 or not self.moves(f, i, spec, fid):
             return ring
         e, n, _ = frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.0)
         xy = _densify(np.c_[np.asarray(e, np.float64), np.asarray(n, np.float64)])
@@ -13855,12 +13944,12 @@ def deck_shift_fn(frame, cells, urban_fn=None, widths=None, left_hand=False):
         if not got:
             return None
         ls = joint_desc(got, lambda f: lane_shifts(f, urban_fn, widths, left_hand))
-        if not ls and not placement.on:
+        if not ls and not placement.active:
             return None
         pts = np.asarray(pts, np.float64)
         la, lo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], 0.0)
         out = shift_at(ls, lo, la) if ls else None
-        if placement.on:
+        if placement.active:
             f, i = got[0]
             pl = placement.shift(f, i, lo, la, bridge_specs(f)[i], fid)
             if pl is not None:
