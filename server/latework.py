@@ -29,6 +29,7 @@ log = logging.getLogger("earthd.latework")
 
 ON = os.environ.get("BNGE_LATE", "on") != "off"
 LATE_TRIES = 3              # builds of a geotile still short before it is left to the next visit
+LATE_GIVEN_S = 600.0       # s a given-up item is not queued again (its next visit, or the cell's lidar arriving, is what changes it)
 LATE_RETRY_S = 60.0         # s after a short build before the next (times the tries so far)
 LATE_FAR_M = 6000.0         # m: a geotile this far from the player when its turn comes is dropped (the player left)
 LATE_PAD_M = 300.0          # m round a geotile whose cells' lidar is waited for (its roads' neighbours: CLIP_PAD_M ...)
@@ -70,6 +71,8 @@ class LateWork:
         self.workers = max(1, int(workers))     # builds at once (the late pool's processes)
         self.stats = {"noted": 0, "kept": 0, "short": 0, "given_up": 0, "dropped": 0, "already": 0, "busy_s": 0.0}
         self.stop = False
+        self.given = {}             # item -> when it was given up: not queued again for LATE_GIVEN_S (a cell whose lidar
+                                    # never reads was built, short, 6 times in 30 minutes: 986 geotile builds, 2026-12-06)
         self.seen = set()           # items scan() named once (a cell's short plans file stays: noted once)
         self.scanned = 0.0
 
@@ -83,6 +86,8 @@ class LateWork:
         k = tuple(k)
         with self.cv:
             if k in self.q:
+                return
+            if time.monotonic() - self.given.get(k, -1e9) < LATE_GIVEN_S:
                 return
             if len(self.q) >= LATE_MAX:
                 far = self._farthest()
@@ -229,6 +234,7 @@ class LateWork:
             tries += 1
             if tries >= LATE_TRIES:
                 self.q.pop(k, None)
+                self.given[k] = time.monotonic()
                 self.stats["given_up"] += 1
                 log.info("late work: %s still short after %d builds: left to the next visit", _name(k), tries)
             elif k in self.q:

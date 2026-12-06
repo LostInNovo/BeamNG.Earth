@@ -268,6 +268,18 @@ APPROACH_REJOIN_M = 0.3
 APPROACH_MIN_DEV_M = 0.5
 SESSION_ENV = xproc.RUN_ENV
 
+_WARNED = set()
+
+
+def _warn_once(what, e):
+    """A read that failed, once per kind of failure at warning level (they were debug lines only: every Scottish road
+    cell failed for a session and nothing said why, 2026-12-06)."""
+    key = (what, type(e).__name__, str(e)[:80])
+    if key in _WARNED or len(_WARNED) > 50:
+        return
+    _WARNED.add(key)
+    log.warning("roadz %s read failed: %s: %s", what, type(e).__name__, e, exc_info=e)
+
 class LidarDropped(Exception):
     """A cell's lidar read stopped: this run goes without it (RoadZ._read)."""
 
@@ -989,6 +1001,7 @@ class RoadZ:
                     return None             # (left to the server's prefetch: gap_answers)
                 except Exception as e:      # (a FetchError is a revisit fault already)
                     log.debug("roadz %s %s: %s: %s", src, key, type(e).__name__, e)
+                    _warn_once(src, e)
                     _tl.failed = e          # (the prefetch's: a 404 ends a want, _pf_loop)
                     import revisit
                     revisit.fault()
@@ -1299,6 +1312,7 @@ class RoadZ:
                     missing = missing or _not_found(getattr(_tl, "failed", None))
         except Exception as e:      # (asked again after PREFETCH_RETRY_S, or by the planning processes)
             log.debug("roadz prefetch %s: %s: %s", k, type(e).__name__, e)
+            _warn_once("prefetch", e)
             ok = False
             missing = missing or _not_found(e)
         return ok, missing
