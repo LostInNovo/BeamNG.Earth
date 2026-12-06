@@ -2534,7 +2534,61 @@ def _tapers(feats, specs, decks=False):
         got.setdefault(int(r[0]), []).append(t)
     for i, t in got.items():
         out[i] = tuple(t)
+    if not decks and SIDE_TAPER_ON:
+        out = _side_road_tapers(feats, specs, bridge, out)
     return _section_tapers(feats, specs, bridge, out)
+
+
+# A road that runs on to a deck of another width tapers to it (TAPER_*), but the kernel leaves a joint of more than two
+# roads alone, and a service way or track that leaves a bridge's abutment makes it one: the A85 at Loch Awe's 9.6 m
+# approach met the 5.8 m, one lane deck head on, the 200 m service road's bridge starting at the same vertex (the user's
+# photos, 2026-12-06, "the joins are still shit"). Such small roads do not count: the road and the deck of its own class
+# taper as they would alone. BNE_SIDE_TAPER=off.
+SIDE_TAPER_ON = os.environ.get("BNE_SIDE_TAPER", "on").strip().lower() not in ("off", "0", "no", "false")
+SIDE_TAPER_CLASSES = ("service", "track")
+
+
+def _side_road_tapers(feats, specs, bridge, out):
+    """out (road_tapers' rows per feature) with the tapers of the ground roads that meet one deck of their class end to
+    end at another width with only service ways / tracks besides (SIDE_TAPER_*), at the deck's width over the length
+    the kernel gives a taper of that change (TAPER_*). Pure."""
+    index, keys = _end_index(feats)
+    rows = {}
+    for key, ends in index.items():
+        if len(ends) < 3:
+            continue                            # (two roads: the kernel's)
+        for i, e in ends:
+            sp = specs[i]
+            if sp is None or keys[i] is None or keys[i][0] == keys[i][1] or _deck_end(feats, i, e):
+                continue
+            deck = [(j, ej) for j, ej in ends if (j, ej) != (i, e) and _deck_end(feats, j, ej)
+                    and bridge[j] is not None and bridge[j].cls == sp.cls]
+            rest = [(j, ej) for j, ej in ends if (j, ej) != (i, e) and (j, ej) not in deck]
+            if len(deck) != 1 or not rest:
+                continue
+            if any((specs[j] or bridge[j] or sp).cls not in SIDE_TAPER_CLASSES for j, _ej in rest):
+                continue
+            j, ej = deck[0]
+            dw = abs(sp.width - bridge[j].width)
+            if dw < TAPER_MIN_DW:
+                continue
+            a, b = _corner_dir(feats, i, e), _corner_dir(feats, j, ej)
+            if a is None or b is None:
+                continue
+            cosine = float(-a[0][0] * b[0][0] - a[0][1] * b[0][1])      # (along the road to the joint, on along the deck)
+            if cosine < math.cos(math.radians(TAPER_MAX_TURN)):
+                continue
+            span = min(max(TAPER_M_PER_M * dw, TAPER_M[0]), TAPER_M[1], TAPER_SHARE * a[1])
+            if span < 1.0:
+                continue
+            lo, la = (float(v) for v in feats.lonlat[(feats.coord_off[feats.ring_off[feats.part_off[i + 1]]] - 1)
+                                                      if e else feats.coord_off[feats.ring_off[feats.part_off[i]]]])
+            if any(abs(t[0] - lo) < 2e-6 and abs(t[1] - la) < 2e-6 for t in (out[i] or ())):
+                continue
+            rows.setdefault(i, []).append((lo, la, float(bridge[j].width), float(span)))
+    if not rows:
+        return out
+    return [tuple(out[i] or ()) + tuple(rows[i]) if i in rows else out[i] for i in range(len(out))]
 
 
 def _section_tapers(feats, specs, bridge, out):

@@ -646,7 +646,8 @@ def switch_on(name, log=None):
 # other value ("on", "1", "enabled") are the default's keys, and the settings page's Aerial photos one namespace.
 KEYED_ONLY_OFF = {"BNE_GEN_GROUND": ("off", "0", "no", "false"),
                   "BNE_DECK_PIECES": ("off", "0", "no", "false"),
-                  "BNE_CORNER_ROUND": ("off", "0", "no", "false")}
+                  "BNE_CORNER_ROUND": ("off", "0", "no", "false"),
+                  "BNE_SIDE_TAPER": ("off", "0", "no", "false")}
 
 
 def keyed_env(k):

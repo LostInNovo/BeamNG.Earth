@@ -48,3 +48,8 @@ git checkout precache-fixes
 
 The upstream repository is `TecnaGamer/BeamNG.Earth` (keep it as `upstream`). The fixes are based on
 `v1.10.1-beta.dev.671`, the build they were tested with.
+
+9. **A road meets a deck of another width tapers to it, with a service way at the joint too** (`roads._side_road_tapers`,
+   `BNE_SIDE_TAPER`). The A85 at Loch Awe: a 9.6 m, two lane approach met the mapped 5.8 m one lane (alternating)
+   deck head on because a 200 m service road's bridge starts at the same vertex, which the taper kernel counts as a
+   junction. Service ways and tracks no longer count; the road tapers to the deck's width over 12 m per metre of change.
