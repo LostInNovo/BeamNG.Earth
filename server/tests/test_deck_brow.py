@@ -53,6 +53,16 @@ class BrowTest(unittest.TestCase):
         got = roads.brow_deck(line, z, ground(), 0.05, [(0, 5.0, 9.0)])                  # (part, arc, ...) the solved deck is higher there? no: lower than new
         self.assertFalse(np.array_equal(got, z))
 
+    def test_a_deck_with_level_ends_never_sags_between_them(self):
+        line = deck()
+        s = line[:, 0]
+        z = 0.1 * s / 42.0 - 0.25 * np.sin(np.pi * s / 42.0)             # ends 0.1 m apart, a 0.25 m sag between
+        got = roads.brow_deck(line, z, ground(), 0.05)
+        self.assertTrue((got >= z - 1e-12).all())
+        self.assertTrue((got >= z[0] + (z[-1] - z[0]) * s / 42.0 - 1e-9).all())
+        self.assertEqual(float(got[0]), float(z[0]))
+        self.assertEqual(float(got[-1]), float(z[-1]))
+
 
 if __name__ == "__main__":
     unittest.main()

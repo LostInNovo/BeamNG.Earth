@@ -5048,8 +5048,13 @@ def brow_deck(line, z, ground_fn, lift, crossings=()):
         return z
     s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
     L = float(s[-1])
-    if L < 8.0 or L > DECK_MATE_MAX_M or abs(float(z[-1] - z[0])) < DECK_BROW_MIN_RISE_M:
+    if L < 8.0 or L > DECK_MATE_MAX_M:
         return z
+    if abs(float(z[-1] - z[0])) < DECK_BROW_MIN_RISE_M:
+        # (ends nearly level: no brow, but a deck never sags under the straight line between them: the measured one
+        # dipped 0.2 m between its abutments at Lochawe, 2026-12-06. Only ever raised: its clearances stand.)
+        line_z = z[0] + (z[-1] - z[0]) * s / max(L, 1e-9)
+        return np.maximum(z, line_z) if (line_z - z).max() > 0.02 else z
     flip = z[-1] < z[0]                              # (the lower end is the first, else the last: walk from it)
     t = (L - s) if flip else s
     zl, zh = (float(z[-1]), float(z[0])) if flip else (float(z[0]), float(z[-1]))
