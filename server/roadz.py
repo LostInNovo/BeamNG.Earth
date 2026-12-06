@@ -92,6 +92,8 @@ TLM_CELLS = "tlm1"          # the "tlm" source's cell folder and the tag of the 
                             # with a new cut of its cells (another release, other rules), so that old ones are not read
 SCOT_ON = os.environ.get("BNE_ROADZ_SCOT", "on") != "off"       # Scotland's DTM/DSM road lines (lidarscot.py)
 SCOT_BOUNDS = lidarscot.SCOTLAND
+SCOT_CELLS = "scot3"        # the "scot" source's cell folder and plan tag (scot_tags): bump when its heights change
+SCOT_STEP_M = 4.0           # the map's road lines are read at the LiDAR at least this often
 # the "hk" source's cell folder (<source> above) and the tag of the plans made with it (hk_tags): changed with its
 # heights, so that cells and plans kept under the old one are not read (hk / hk1: a deck the median of 15 DSM reads
 # across it; hk2: the one surface deck_lidar finds in the DSM pixels round its line; hk3: the lines asked for to
@@ -363,6 +365,28 @@ def hk_tags(key):
             and lon0 - pad <= HK_BOUNDS[3] and HK_BOUNDS[1] <= lon1 + pad):
         return ()
     return ((HK_CELLS,) if ON and HK_ON else ()) + (("hkdtm1",) if hkdtm.ON else ())
+
+
+def scot_tags(key):
+    """(SCOT_CELLS,) when map cell key's road plans are made with Scotland's LiDAR road heights, else ()."""
+    if not (ON and SCOT_ON):
+        return ()
+    lon0, lat0, lon1, lat1 = mapcells.CellKey(int(key[0]), int(key[1]), int(key[2])).bounds()
+    meets = lat0 <= SCOT_BOUNDS[2] and SCOT_BOUNDS[0] <= lat1 and lon0 <= SCOT_BOUNDS[3] and SCOT_BOUNDS[1] <= lon1
+    return (SCOT_CELLS,) if meets else ()
+
+
+def densify(ll, step_m):
+    """lon/lat line ll (k, 2) with vertices added so that none are farther apart than step_m (its own all kept)."""
+    ll = np.asarray(ll, np.float64)[:, :2]
+    if len(ll) < 2:
+        return ll
+    d = np.diff(ll, axis=0)
+    k = dmath.cos(math.radians(float(ll[0, 1])))
+    n = np.maximum(1, np.ceil(dnp.hypot(d[:, 0] * k, d[:, 1]) * 111320.0 / step_m)).astype(np.int64)
+    seg = np.repeat(np.arange(len(d)), n)
+    t = (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)) / np.repeat(n, n)
+    return np.vstack([ll[seg] + d[seg] * t[:, None], ll[-1:]])
 
 
 def tlm_tags(key):
@@ -885,6 +909,8 @@ class RoadZ:
                 return None                 # (BNE_ROADZ_TLM_DIR: read from that folder every run, never kept here,
                                             # so a cut finished, redone or replaced is what is read next)
             src = TLM_CELLS
+        elif src == "scot":
+            src = SCOT_CELLS
         return os.path.join(root, src, str(key.z), str(key.x), f"{key.y}.npz") if root else None
 
     def lines(self, src, key, cdn_only=False):
@@ -1440,8 +1466,11 @@ class RoadZ:
         return out
 
     def _scot(self, key):
-        """The cell's Lines of Scotland's road heights: the map's ground parts at the DTM and its bridge parts
-        at the DSM, sampled from lidarscot.py; level 0 / 1, on our DEM's datum (corrected). No point clouds."""
+        """The cell's Lines of Scotland's road heights: the map's ground parts at the DTM, sampled from
+        lidarscot.py; level 0, on our DEM's datum (corrected). Bridge decks are left to the usual rule (straight
+        between their ends): the surface model reads whatever is on top at each point, and along the A85's rail bridge
+        at Lochawe that was tree crowns 6 m over the deck and the railway 5 m under it, a wavy deck (2026-12-06). Real
+        deck heights would need the classified point clouds, which are not read."""
         import roads
         if self.scot is None or self.md is None:
             raise _NoProduct
@@ -1452,22 +1481,29 @@ class RoadZ:
         if feats is None or not len(feats):
             return Lines.build([], corrected=True)
         names = feats.attrs.get("name")
-        rows = []
+        parts = {0: []}                         # level -> [(lonlat, name)]
         for i in range(len(feats)):
             rng_i = roads.level_ranges(feats, i)
             name = str(names[i]) if names is not None and len(names) > i else ""
-            for want, level in (("ground", 0), ("bridge", 1)):
+            for want, level in (("ground", 0),):
                 for ring in roads._parts_by_level_new(feats, i, want, rng_i):
-                    ll = np.asarray(ring, np.float64)[:, :2]
-                    if len(ll) < 2:
-                        continue
-                    got = self.scot.sample(ll[:, 1], ll[:, 0], "dsm" if level else "dtm")
-                    if got is None:
-                        continue
-                    z, ok = got
-                    z = np.where(ok, z, np.nan)
-                    if np.isfinite(z).sum() < 2:
-                        continue
+                    # (the map's vertices are tens of metres apart on a straight: read only there, every crest and
+                    # dip between two of them became a straight ramp)
+                    ll = densify(ring, SCOT_STEP_M)
+                    if len(ll) >= 2:
+                        parts[level].append((ll, name))
+        rows = []
+        for level, got_parts in parts.items():
+            if not got_parts:
+                continue
+            all_ll = np.vstack([p[0] for p in got_parts])       # (one read for the cell, not one per road)
+            got = self.scot.sample(all_ll[:, 1], all_ll[:, 0], "dtm")
+            if got is None:
+                continue
+            z_all = np.where(got[1], got[0], np.nan)
+            ends = np.cumsum([len(p[0]) for p in got_parts])
+            for (ll, name), z in zip(got_parts, np.split(z_all, ends[:-1])):
+                if np.isfinite(z).sum() >= 2:
                     rows.append((ll, z, level, "", name))
         return Lines.build(rows, corrected=True)
 

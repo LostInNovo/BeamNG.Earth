@@ -60,6 +60,8 @@ ROAD_HALF_M = {"motorway": 7.0, "trunk": 6.0, "primary": 5.5, "secondary": 5.0, 
 ROAD_MARGIN_M = 1.0
 RIVER_MIN_HALF_M = 1.5
 CLEAR_GRID_M = 64.0
+CULVERT_STEP_M = 1.0        # a river's line is walked this finely for the roads it crosses ...
+CULVERT_MIN_M = 1.0         # ... and its water ends this far from the pavement's edge, at least (half its width)
 
 
 class RoadClearance:
@@ -315,11 +317,60 @@ def _nodes(frame, ids, kind, pts, water_at, dem_at, outline_at, level_at=None, r
     # the surface in the anchor frame (the curve included)
     _, _, z = frame.geodetic_to_enu(la, lo, level)
     width = width * WIDTH_PAD + WIDTH_PAD_M         # over the carved bed's edges (holes, 2026-10-13)
+    z = np.asarray(z, np.float64)
+    road = np.zeros(len(pts), bool)                 # (nodes on a road: no water there, _culverts)
     if road_clear is not None:                      # never over the road beside the river
         clear = np.asarray(road_clear(centre), np.float64)
         width = np.minimum(width, 2.0 * np.maximum(clear - ROAD_MARGIN_M, RIVER_MIN_HALF_M))
-    return {"ids": ids, "kind": kind, "pts": pts, "centre": centre, "z": np.asarray(z, np.float64),
-            "width": width, "depth": depth, "wet": wet, "into": np.zeros(len(pts), bool)}
+        pts, centre, z, width, depth, wet, road = _culverts(road_clear, pts, centre, z, width, depth, wet)
+    return {"ids": ids, "kind": kind, "pts": pts, "centre": centre, "z": z,
+            "width": width, "depth": depth, "wet": wet, "into": np.zeros(len(pts), bool), "road": road}
+
+
+def _culverts(road_clear, pts, centre, z, width, depth, wet):
+    """Where the river's line crosses a road on the ground (bridges are left out of the clearance: the water runs on
+    under them), the water ends short of the pavement on one side and starts again past it on the other, as through
+    a culvert. It used to run on across the road, its surface from the terrain alone: 40 cm over the tarmac of a road
+    by Glen Fyne, which threw a car into the air (2026-12-06). -> the node arrays with nodes added at both edges, and
+    road: True for the node between them (left out of the pieces)."""
+    n = len(pts)
+    none = (pts, centre, z, width, depth, wet, np.zeros(n, bool))
+    if n < 2:
+        return none
+    seg = dnp.hypot(*np.diff(centre, axis=0).T)
+    per = np.maximum(1, np.ceil(seg / CULVERT_STEP_M)).astype(np.int64)
+    k = np.repeat(np.arange(n - 1), per)                       # each sample's segment ...
+    t = (np.arange(per.sum()) - np.repeat(np.cumsum(per) - per, per)) / np.repeat(per, per)
+    at = np.r_[k + t, n - 1.0]                                 # ... and its place along the nodes
+    idx = np.arange(n, dtype=np.float64)
+    xy = np.stack([dnp.interp(at, idx, centre[:, 0]), dnp.interp(at, idx, centre[:, 1])], -1)
+    keep_off = np.maximum(CULVERT_MIN_M, dnp.interp(at, idx, width) / 2.0)
+    on = np.asarray(road_clear(xy), np.float64) < keep_off     # (road_clear: 0 on the pavement)
+    if not on.any():
+        return none
+    edges = np.flatnonzero(np.diff(np.r_[False, on, False].astype(np.int8)))
+    new_at, new_road = [], []
+    for a, b in zip(edges[::2], edges[1::2] - 1):              # each run of samples on a road
+        if a > 0:
+            new_at.append(at[a - 1]); new_road.append(False)   # the last water before it
+        new_at.append((at[a] + at[b]) / 2.0); new_road.append(True)
+        if b < len(at) - 1:
+            new_at.append(at[b + 1]); new_road.append(False)   # and the first past it
+    new_at, new_road = np.array(new_at), np.array(new_road)
+    # the old nodes that are on the road go; the rest stay, the new ones put in their places
+    old_on = dnp.interp(idx, at, on.astype(np.float64)) > 0.5
+    all_at = np.r_[idx[~old_on], new_at]
+    all_road = np.r_[np.zeros(int((~old_on).sum()), bool), new_road]
+    all_at, first = np.unique(all_at, return_index=True)
+    all_road = all_road[first]
+
+    def take(v):
+        v = np.asarray(v, np.float64)
+        if v.ndim == 1:
+            return dnp.interp(all_at, idx, v)
+        return np.stack([dnp.interp(all_at, idx, v[:, c]) for c in range(v.shape[1])], -1)
+    wet2 = dnp.interp(all_at, idx, wet.astype(np.float64)) > 0.5
+    return take(pts), take(centre), take(z), take(width), take(depth), wet2, all_road
 
 
 def _pieces(rv, x, y, r):
@@ -332,7 +383,8 @@ def _pieces(rv, x, y, r):
     ext = keep.copy()
     ext[1:] |= keep[:-1] & gone[1:] & near[1:]
     ext[:-1] |= keep[1:] & gone[:-1] & near[:-1]
-    keep = ext
+    road = rv.get("road")
+    keep = ext if road is None else ext & ~road
     sq = np.floor(pts / PIECE_M).astype(np.int64)
     out = []
     base = hashlib.sha1("|".join(ids).encode()).hexdigest()[:10]

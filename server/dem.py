@@ -127,6 +127,11 @@ ENDPOINT_RELEASE = None     # tiles.mapterhorn.com publishes no verifiable relea
 STANDIN_BYTES = 64 * 1024 * 1024
 STANDIN_TTL_S = 600.0
 STANDIN_ENTRIES = 4096
+# This fork: where the live endpoint is a session's whole source (a regional archive not bound to a readable copy) or a
+# pre-download asks it, its answers are also kept on disk, apart from the pinned release's cache. Without this every
+# server process downloaded the same tiles again every STANDIN_TTL_S and every start, and a pre-cache kept none.
+STANDIN_DISK = os.environ.get("BNE_STANDIN_DISK", "on") != "off"
+STANDIN_DISK_S = 14 * 86400.0
 _list_warned = set()      # pinned list URLs already warned about (once per process)
 MAX_ZOOM = 15               # AWS stops at z15 (the far field's zooms: zoom_for's default cap)
 # The near terrain and the road profiles read Mapterhorn's lidar one zoom deeper where it has it (the user, 2026-10-21:
@@ -746,6 +751,9 @@ class Dem:
         self.lidarscot = (lidarscotmod.LidarScot(os.path.join(cache_dir, "lidarscot"), self.fetcher)
                           if LIDARSCOT else None)
         self.lidarscot_served = set()   # tile keys with Scottish LiDAR heights in them (the data credits)
+        # (the look-ahead's own reader: its requests at "prefetch" priority, only the host's spare tokens)
+        self.lidarscot_ahead = (lidarscotmod.LidarScot(os.path.join(cache_dir, "lidarscot"), self.fetcher,
+                                                       kind="prefetch") if LIDARSCOT else None)
         self.hrdem_served = set()       # tile keys with HRDEM heights in them (the data credits)
         # (the LiDAR sheets the road heights read too: <cache>/hklidar)
         self.hkdtm = (hkdtmmod.HkDtm(hklidar.at(os.path.dirname(cache_dir), self.fetcher)) if hkdtmmod.ON
@@ -1138,10 +1146,12 @@ class Dem:
         """Raw tile (z, x, y) from src's host (_download's network part): one download on the machine at a time
         (SINGLE_FLIGHT); bytes, or None for a 404 (remembered)."""
         if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind in SPECULATIVE
+                and not self._guesses_kept()
                 and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
             # (only the unversioned endpoint could serve it: no lock, no wait)
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
-        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind == "predownload"
+        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release
+                and (kind == "predownload" or kind in SPECULATIVE)
                 and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
             # (this fork: a pre-download takes the live endpoint's stand-in; it is not a pinned tile)
             return self._endpoint_standin(mk, url, kind)
@@ -1210,7 +1220,7 @@ class Dem:
 
     def _endpoint_standin(self, mk, url, kind):
         """An unversioned demand answer. Even a cached 404 can affect a ground filter or an ancestor choice."""
-        if kind in SPECULATIVE:
+        if kind in SPECULATIVE and not self._guesses_kept():
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
         if revisit.endpoint_session():
             # (tq187: the archives' binding is absent for this whole start, so a retry would read the endpoint again
@@ -1224,10 +1234,15 @@ class Dem:
         if entry is not None and time.monotonic() < entry[0]:
             data = entry[1]
         else:
-            try:
-                data = self.fetcher.get(url, kind=kind).body
-            except netfetch.NotFound:
-                data = None
+            path = self._standin_path(mk) if STANDIN_DISK and (kind == "predownload" or revisit.endpoint_session()) \
+                else None
+            found, data = self._standin_read(path)
+            if not found:
+                try:
+                    data = self.fetcher.get(url, kind=kind).body
+                except netfetch.NotFound:
+                    data = None
+                self._standin_write(path, data)
             with self._lock:
                 old = self._standins.pop(mk, None)
                 if old is not None:
@@ -1247,6 +1262,50 @@ class Dem:
         self._count("mapterhorn:standin")
         netfetch.note_detail("mapterhorn:standin")
         return data
+
+    @staticmethod
+    def _guesses_kept():
+        """May a look-ahead ask the live endpoint? Only in an endpoint session (the endpoint is then the session's
+        whole source) with its answers kept on disk: before, every look-ahead elevation fetch was refused there."""
+        return STANDIN_DISK and revisit.endpoint_session()
+
+    def _lidar_wanted(self, z, x, y):
+        """Is tile (z, x, y) one Scotland's LiDAR covers that is not built and kept yet?"""
+        ls = self.lidarscot_ahead
+        return ls is not None and ls.covers(z, x, y) and not ls.has_tile(z, x, y)
+
+    def _standin_path(self, mk):
+        return os.path.join(self.cache_dir, "dem", "standin", str(self.release), *[str(p) for p in mk[1:]]) + ".bin"
+
+    @staticmethod
+    def _standin_read(path):
+        """(True, bytes, or None for a kept 404) of a kept answer younger than STANDIN_DISK_S, else (False, None)."""
+        if path is None:
+            return False, None
+        try:
+            if time.time() - os.path.getmtime(path) > STANDIN_DISK_S:
+                return False, None
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return False, None
+        return True, data or None
+
+    @staticmethod
+    def _standin_write(path, data):
+        if path is None:
+            return
+        tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "wb") as f:
+                f.write(data or b"")
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     def _archives_out(self):
         """Are Mapterhorn's regional archives out for a pre-download (it may ask the endpoint): both mirrors' circuits
@@ -1599,6 +1658,15 @@ class Dem:
         if self.archives is not None:       # (the zoom 13+ tiles first, in as few archive reads as they allow)
             self._archive_batch(keys, "prefetch")
         for z, x, y in keys:
+            if self._lidar_wanted(z, x, y):     # (Scotland: the LiDAR tile built and kept ahead too)
+                try:
+                    if self.lidarscot_ahead.tile(z, x, y) is not None:
+                        got += 1
+                    time.sleep(0.02)            # (the interpreter lock back to the builds between tiles)
+                except netfetch.Deferred:
+                    return got, True
+                except (netfetch.FetchError, OSError, ValueError) as e:
+                    log.debug("lidarscot ahead %s/%s/%s: %s", z, x, y, e)
             if os.path.exists(self._path(MAPTERHORN, z, x, y)):
                 continue
             try:
@@ -1616,8 +1684,13 @@ class Dem:
         """A saved area's tile (areas.py) at netfetch "predownload" (hosts that allow it, within its share of the daily
         budget), unless has() says it needs nothing: True when fetched now (or a 404 remembered). Raises
         netfetch.FetchError (Deferred, BudgetExceeded, ...) for the caller to wait or skip."""
+        # (Scotland's LiDAR tile built and kept too: a pre-cached area otherwise still read and projected all of it at
+        # play time)
+        lidar = self._lidar_wanted(z, x, y)
+        if lidar:
+            self.lidarscot.tile(z, x, y)
         if self.has(z, x, y):
-            return False
+            return lidar
         self._download(MAPTERHORN, z, x, y, kind="predownload")
         return True
 
@@ -1625,6 +1698,10 @@ class Dem:
         """True when Mapterhorn tile (z, x, y) needs no download: on disk, a 404 remembered, or not in Mapterhorn's
         file list (_listed; those never land on disk, and routeahead.py's bar stopped short of its total). For
         routeahead.py's progress count: no tile fetch (the file list is read once per session)."""
+        if self._lidar_wanted(z, x, y):
+            return False
+        if self._guesses_kept() and self._standin_read(self._standin_path(self._mkey(MAPTERHORN, z, x, y)))[0]:
+            return True
         if os.path.exists(self._path(MAPTERHORN, z, x, y)):
             return True
         if missindex.known(self._miss(MAPTERHORN, z, x, y)):
@@ -1663,6 +1740,13 @@ class Dem:
                 if cached is not None and cached[1] is data:
                     del self._standins[mk]
                     self._standin_bytes -= len(data)
+            if STANDIN_DISK:        # (a bad kept answer goes too)
+                kept = self._standin_path(mk)
+                if self._standin_read(kept)[1] == data:
+                    try:
+                        os.remove(kept)
+                    except OSError:
+                        pass
             path = self._path(src, z, x, y)
             # A pinned source may have supplied this tile while a bad endpoint answer was being decoded.
             if self.disk.read(path) == data:

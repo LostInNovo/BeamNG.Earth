@@ -363,6 +363,8 @@ ROUTE_SAME_DEST_DEG = 1e-5       # destinations this close (about a metre) are t
                                  # re-sends its destination unchanged and a re-plan moves only the start
 ROUTE_WHOLE_MAX_M = 500000.0
 ROUTE_IMG_TRIES = 5               # a route download's ground-photo tile the limiter deferred: asked this often
+ROUTE_ROLL_M = 4000.0            # the car this far on: the route's download window starts again from where it is
+ROUTE_ROLL_OFF_M = 2000.0        # ... unless it is farther than this from the route
 ROUTE_RETRY_S = 2.0               # a deferred tile/cell backs off this long before the next one in the corridor
 # (70 m/s until 2026-10-31: at 130-157 mph each block waited 2.5 s for its photo, then its stand-in, the edge guard
 # holding the car; the user: "lower it or do whatever you need to do to get high speed driving viable". The stand-in
@@ -8795,7 +8797,32 @@ class Connection:
             # with the GPS first" while the map drew one, every rate-limited off-route re-plan having wiped them)
             self.route_points, self.route_dest = [], None
         mode = msg.get("download")
-        self.route_download(version, self.route_points, mode if mode in ROUTE_DOWNLOAD_MODES else "ahead")
+        mode = mode if mode in ROUTE_DOWNLOAD_MODES else "ahead"
+        job = self.route_download(version, self.route_points, mode)
+        start = self.route_points[0] if self.route_points else None
+        self.route_roll = [start[0], start[1], job] if mode == "ahead" and start is not None else None
+
+    def route_roll_check(self, aid):
+        """The "ahead" download covered ROUTE_AHEAD_MAX_M from where the route was planned and then stopped: a long
+        drive ran past its end. Every ROUTE_ROLL_M it starts again from the car's place on the route (what is on disk
+        already costs a look). One job at a time: while the last one still runs, nothing is queued."""
+        roll = getattr(self, "route_roll", None)
+        points = getattr(self, "route_points", None)
+        anchor = self.s.anchors.get(aid)
+        if roll is None or not points or anchor is None or (roll[2] is not None and not roll[2].done()):
+            return
+        la, lo, _ = anchor.frame.enu_to_geodetic(self.focus[0], self.focus[1], 0.0)
+        la, lo = float(la), float(lo)
+        if geodesy.haversine_m(roll[0], roll[1], la, lo) < ROUTE_ROLL_M:
+            return
+        p = np.asarray(points, np.float64)[:, :2]
+        k = dmath.cos(math.radians(la))
+        i = int(np.argmin(dnp.sq(p[:, 0] - la) + dnp.sq((p[:, 1] - lo) * k)))
+        if geodesy.haversine_m(float(p[i, 0]), float(p[i, 1]), la, lo) > ROUTE_ROLL_OFF_M:
+            return                  # (off the route: the mod plans a new one)
+        rest = [[la, lo]] + [list(map(float, q)) for q in p[i + 1:]]
+        self.route_roll = [la, lo, self.route_download(self.route_dl_version, rest, "ahead")]
+        log.info("route download: rolled on to %.5f, %.5f (%d points left)", la, lo, len(rest))
 
     def _route_elevation(self, points):
         """The route's elevation profile for the map (routing.resample onto even steps, dem.sample): [[dist_m,
@@ -8915,7 +8942,7 @@ class Connection:
                         log.debug("route download: imagery: %s: %s", type(e).__name__, e)
                         break
             push(False)
-        self.s.route_pool.submit(run)
+        return self.s.route_pool.submit(run)
 
     async def server_list(self):
         """The BeamNG.Earth server list (native/serverlist, SERVER_LIST_URL) for the mod's tab in BeamMP's server browser
@@ -11503,6 +11530,7 @@ class Connection:
             self.s.warm_imagery(self.s.anchors[aid], *self.focus, *self.vel, tree=tree)
             self.s.download_ahead(self.s.anchors[aid], *self.focus, *self.vel, tree=tree)
             self.s.bake_sync(self.s.anchors[aid], *self.focus)
+            self.route_roll_check(aid)
             self.base_refresh(aid)
             self.pads_refresh(aid)
             self.roads_refresh(aid)

@@ -23,10 +23,12 @@ OSGB36 datum the publishers used (OSGM15 / Newlyn in the newer products): good f
 survey-grade geoid conversion.
 """
 import gzip
+import hashlib
 import json
 import logging
 import os
 import threading
+import zlib
 from collections import OrderedDict
 
 import numpy as np
@@ -49,6 +51,10 @@ NODATA_LIMIT = -1000.0
 COGS = 128                          # parsed file headers kept
 TILE_CACHE_BYTES = 128 * 1024 * 1024
 CHM_MAX = 254                       # uint8 metres (255: nodata, as the Meta / WRI canopy model)
+COARSE_PX = 32                      # grids are projected every this many pixels and interpolated between
+COARSE_MIN = 96                     # (smaller grids, and scattered points, are projected point by point)
+TILE_VERSION = 1                    # of the finished tiles kept on disk (tile()): bump when their values change
+NODATA_CM = np.int32(-2 ** 31)      # (a pixel no file covers, in a kept tile)
 # (south, west, north, east) WGS84: Great Britain north of the Solway, the Hebrides and Shetland
 SCOTLAND = (54.5, -8.9, 61.1, -0.5)
 # Non-commercial HES surveys (2010/2016/2016-17) are indexed but off unless asked; OGL entries are always used.
@@ -68,16 +74,41 @@ def _intersects(e, n, size, e0, e1, n0, n1):
     return e < e1 and e + size > e0 and n < n1 and n + size > n0
 
 
+def _axis(n):
+    """The coarse indices 0, COARSE_PX, ..., n - 1 of an axis of n pixels, and for each pixel its segment and share."""
+    at = np.unique(np.r_[np.arange(0, n, COARSE_PX), n - 1])
+    i = np.arange(n)
+    seg = np.clip(np.searchsorted(at, i, side="right") - 1, 0, len(at) - 2)
+    return at, seg, (i - at[seg]) / (at[seg + 1] - at[seg])
+
+
+def project(lat, lon):
+    """scotproj.grid, for a 2-D grid of points through a coarse grid of exact projections with bilinear interpolation
+    between (under 1 mm off at the tiles' pixel size; ~50x less work than every pixel)."""
+    if lat.ndim != 2 or min(lat.shape) < COARSE_MIN:
+        return scotproj.grid(lat, lon)
+    ra, rs, rf = _axis(lat.shape[0])
+    ca, cs, cf = _axis(lat.shape[1])
+    pick = np.ix_(ra, ca)
+    out = []
+    for v in scotproj.grid(lat[pick], lon[pick]):
+        rows = v[rs] + (v[rs + 1] - v[rs]) * rf[:, None]
+        out.append(rows[:, cs] + (rows[:, cs + 1] - rows[:, cs]) * cf[None, :])
+    return out[0], out[1]
+
+
 class LidarScot:
     def __init__(self, cache_dir, fetcher, index_path=INDEX_PATH, block=None,
-                 tile_cache_bytes=TILE_CACHE_BYTES):
+                 tile_cache_bytes=TILE_CACHE_BYTES, kind="demand"):
         self.cache_dir, self.fetcher, self.block = cache_dir, fetcher, block
+        self.kind = kind            # netfetch's priority of its reads
         self._lock = threading.Lock()
         self._cogs = OrderedDict()
         self._tiles = cogmod.TileCache(tile_cache_bytes)
         self._index_path = index_path
         self._idx = None
-        self.stats = {"tiles": 0, "empty": 0, "files": 0, "points": 0}
+        self._tag = None
+        self.stats = {"tiles": 0, "empty": 0, "files": 0, "points": 0, "kept": 0}
 
     # --- the index ------------------------------------------------------------------------------------------------
     def _index(self):
@@ -113,7 +144,7 @@ class LidarScot:
                                       os.path.join(self.cache_dir, key.replace("/", "_")),
                                       self.fetcher, block=self.block)
         try:
-            c = cogmod.Cog(remote, "demand", tiles=self._tiles)
+            c = cogmod.Cog(remote, self.kind, tiles=self._tiles)
         except rangeread.Missing:
             c = None                                    # (gone from the bucket since the index was built)
         except cogmod.CogError as e:
@@ -148,7 +179,7 @@ class LidarScot:
         newer/lower-resolution first and older ones filling its gaps; None where no file has data."""
         lat, lon = np.broadcast_arrays(np.asarray(lat, np.float64), np.asarray(lon, np.float64))
         shape = lat.shape
-        e, n = scotproj.grid(lat, lon)
+        e, n = project(lat, lon)
         e, n = np.asarray(e, np.float64).ravel(), np.asarray(n, np.float64).ravel()
         cands = self._candidates(product, float(e.min()), float(e.max()), float(n.min()), float(n.max()))
         out = np.zeros(e.shape, np.float32)
@@ -156,16 +187,20 @@ class LidarScot:
         for entry in cands:
             if ok.all():
                 break
+            # (only the points still missing that lie in this file's square: a file that has none of them is not
+            # even opened, where each one cost a header read from the bucket)
+            at = np.flatnonzero(~ok)
+            e_at, n_at, size = e[at], n[at], entry[8]
+            at = at[(e_at >= entry[6]) & (e_at < entry[6] + size) & (n_at >= entry[7]) & (n_at < entry[7] + size)]
+            if not at.size:
+                continue
             c = self._cog(entry)
             if c is None:
                 continue
-            sel = ~ok
-            if not sel.any():
-                break
-            col, row = c.pixel_of(e[sel], n[sel])
+            col, row = c.pixel_of(e[at], n[at])
             v, good = c.sample_bilinear(col - 0.5, row - 0.5)
             if good.any():
-                idx = np.nonzero(sel)[0][good]
+                idx = at[good]
                 out[idx] = v[good]
                 ok[idx] = v[good] > NODATA_LIMIT
                 if ok[idx].any() and files is not None:
@@ -179,18 +214,75 @@ class LidarScot:
         Network failures raise netfetch.FetchError."""
         if not self.covers(z, x, y):
             return None
+        path = self._tile_path(z, x, y, product, size)
+        kept = self._read_tile(path, size)
+        if kept is not None:
+            with self._lock:
+                self.stats["kept"] += 1
+            return kept or None
         lat, lon = hrdem.tile_lat_lon(z, x, y, size)
-        got = self.sample(lat, lon, product)
+        got = self.sample(lat, lon, product)        # (a FetchError leaves here: nothing kept, asked again)
         with self._lock:
             self.stats["tiles"] += 1
             if got is None:
                 self.stats["empty"] += 1
-        if got is None:
+        if got is None or not got[1].any():
+            self._write_tile(path, None)
             return None
         h, ok = got
-        if not ok.any():
+        # (to whole centimetres, as kept: the first build and every later read give the same heights)
+        cm = np.where(ok, np.rint(h.astype(np.float64) * 100.0), NODATA_CM).astype(np.int32)
+        self._write_tile(path, cm)
+        return self._unpack(cm)
+
+    # --- finished tiles kept on disk: every server process (and every later start) read them in ms ------------------
+    def _tile_path(self, z, x, y, product, size):
+        if self._tag is None:
+            try:
+                with open(self._index_path, "rb") as f:
+                    digest = hashlib.sha1(f.read()).hexdigest()[:10]
+            except OSError:
+                digest = "none"
+            self._tag = "v%d-%s%s" % (TILE_VERSION, digest, "-nc" if NC else "")
+        return os.path.join(self.cache_dir, "tiles", self._tag, product, "%d_%d" % (z, size), str(x), "%d.z" % y)
+
+    def has_tile(self, z, x, y, product="dtm", size=TILE):
+        """Is this finished tile kept already?"""
+        return os.path.exists(self._tile_path(z, x, y, product, size))
+
+    @staticmethod
+    def _unpack(cm):
+        ok = cm != NODATA_CM
+        return np.ascontiguousarray(np.where(ok, cm / 100.0, 0.0), np.float32), np.ascontiguousarray(ok)
+
+    def _read_tile(self, path, size):
+        """The kept tile: (heights, valid); () for one with nothing in it; None where none is kept."""
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            if not data:
+                return ()
+            d = np.frombuffer(zlib.decompress(data), np.int32).reshape(size, size)
+        except (OSError, ValueError, zlib.error):
             return None
-        return np.ascontiguousarray(h, np.float32), np.ascontiguousarray(ok)
+        return self._unpack(np.cumsum(d, axis=1, dtype=np.int32))
+
+    def _write_tile(self, path, cm):
+        tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "wb") as f:
+                if cm is not None:      # (row differences, wrapping as int32 does: cumsum undoes them)
+                    d = cm.copy()
+                    d[:, 1:] = cm[:, 1:] - cm[:, :-1]
+                    f.write(zlib.compress(d.tobytes(), 1))
+            os.replace(tmp, path)
+        except OSError as e:
+            log.debug("lidarscot: tile not kept: %s", e)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     def road_profile(self, lat, lon, product="dtm", files=None):
         """DTM (or DSM) heights (m) at road-centreline points, and validity; None where no file covers them.

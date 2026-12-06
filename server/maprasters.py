@@ -53,7 +53,9 @@ COG_CACHE = 16                      # parsed COG headers kept in memory
 # (DEM) model, the canopy height is measured (DSM - DEM) instead of the Meta / WRI model's estimate (it saturates in
 # tall coastal forest). Same grid, same uint8 metres; the Meta raster stays where lidar has nothing.
 BC_CANOPY = os.environ.get("BNE_BC_CANOPY", "0") == "1"     # opt-in: ~36 MB of DSM + DEM a map cell (2026-10-28)
-SCOT_CANOPY = os.environ.get("BNE_SCOT_CANOPY", "on") != "off"   # Scotland's LiDAR DSM - DTM, where it covers
+# Scotland's LiDAR DSM - DTM, where it covers: opt-in (BNE_SCOT_CANOPY=on). It reads two 0.5-1 m products for every
+# whole map cell, tens of MB each, like BC_CANOPY above, which is opt-in for the same reason.
+SCOT_CANOPY = os.environ.get("BNE_SCOT_CANOPY", "off") == "on"
 BC_BAND = 512               # rows of the cell's canopy grid built at once
 
 

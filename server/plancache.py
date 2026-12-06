@@ -304,6 +304,7 @@ class PlanCache:
         return bool(got) and (int(key[0]), int(key[1]), int(key[2])) in got
 
     def _revisit_key(self, key):
+        import joincurve
         import revisit
         import roadz
         # (by PLANS_FORMAT, not the code: kept across updates, the user, 2026-11-02; a cell with Hong Kong's measured
@@ -311,7 +312,8 @@ class PlanCache:
         import roadsurf
         return revisit.format_key("plans", plans_format(), *self.persist[1],
                                   (int(key[0]), int(key[1]), int(key[2])), *roadz.hk_tags(key), *roadz.tlm_tags(key),
-                                  *roadsurf.cell_tags(key))     # (the photo's road surfaces round it: other kinds)
+                                  *roadz.scot_tags(key), *roadsurf.cell_tags(key),
+                                  *joincurve.tags())     # (the photo's road surfaces round it: other kinds)
 
     def _where(self, key):
         """revisit.where of cell key's plans (the map's cache view), or None."""
@@ -386,7 +388,7 @@ class PlanCache:
         if roadsurf.cell_tags(key):
             return False
         import roadz
-        if roadz.hk_cell(key) or roadz.tlm_tags(key):     # (Switzerland's heights: no pack or archive has them)
+        if roadz.hk_cell(key) or roadz.tlm_tags(key) or roadz.scot_tags(key):  # (no pack or archive has these)
             return False
         k = bakepack.plans_key(self.signature, key)
         if any(k in p.items and bakepack._matches(p, self._bake_expect()) for p in bakepack.packs(self.persist[0])):
@@ -406,7 +408,8 @@ class PlanCache:
         """A baked pack's plans of cell key (bakepack.py: made offline for this map data and signature), or None."""
         import roadsurf
         import roadz
-        if self.persist is None or roadz.hk_cell(key) or roadsurf.cell_tags(key) or roadz.tlm_tags(key):
+        if self.persist is None or roadz.hk_cell(key) or roadsurf.cell_tags(key) or roadz.tlm_tags(key) \
+                or roadz.scot_tags(key):
             return None             # (packs are made without Hong Kong's data, the photo's road surfaces and the Swiss
                                     # measured heights)
         import io
@@ -480,7 +483,7 @@ class PlanCache:
             provenance = None
             import roadz
             # (Hong Kong's heights and Switzerland's cut cells stay on this computer: mpshare.local_only)
-            shared = not (roadz.hk_cell(key) or roadz.tlm_tags(key))
+            shared = not (roadz.hk_cell(key) or roadz.tlm_tags(key) or roadz.scot_tags(key))
             if persist:
                 with self._lock:
                     v0 = self._planned_with.pop((int(key[0]), int(key[1]), int(key[2])), None)

@@ -41,6 +41,7 @@ import dnp
 
 import bumps
 import drivefeat
+import joincurve
 import mapcells
 import racedig
 import railways as railwaysmod
@@ -3131,6 +3132,13 @@ class _Planner:
                 except Exception as e:      # the welded heights alone rather than no grading
                     _caught(e)
                     log.debug("grading: junctions after welding of %s: %s: %s", key, type(e).__name__, e)
+            if joincurve.ON and plans and any(p.abut[0] or p.abut[1] for _f, p in plans):
+                try:            # the approaches and their bridge on one vertical curve (no little ramp at the joint)
+                    if self._join_curves(key, plans, pspecs) and JUNCTION_SNAP_ON:
+                        snap_junctions([p for _f, p in plans], pspecs)      # (the side roads meet it again)
+                except Exception as e:      # the plans as the passes left them rather than no grading
+                    _caught(e)
+                    log.debug("grading: bridge joins of %s: %s: %s", key, type(e).__name__, e)
             if _st.ABUT and APPROACH_ON and plans:
                 try:            # one abutment height per structure end (BNE_DECK_STRUCT=abut), after every pass that moves ends
                     if self._pin_struct_ends(plans, pspecs) and JUNCTION_SNAP_ON:
@@ -5198,6 +5206,16 @@ class _Planner:
             ap = aa[i]
             out[i] = prev
         return z
+
+    def _join_curves(self, key, plans, specs):
+        """joincurve.apply over cell key's road plans and bridges (plans changed in place, as the other passes replace
+        a moved plan). -> how many changed."""
+        bridges = self._cell_enu(key, ground=False)["bridges"]
+        got = joincurve.apply([(p.xy, p.z, p.abut) for _f, p in plans], [sp.cls for sp in specs], bridges)
+        for i, z in got.items():
+            fid, p = plans[i]
+            plans[i] = (fid, _replan(p, p.xy, z, cut=True))
+        return len(got)
 
     def _abut_ends(self, key, pe, ok=None):
         """Which of the points pe (n, 2) (road ends; ok: those to look at) near cell key are within APPROACH_TOUCH_M
