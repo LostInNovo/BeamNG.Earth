@@ -640,7 +640,11 @@ def _xkind(kind):
 
 
 class Unpinned(netfetch.Deferred):
-    """Only an unversioned endpoint could supply a requested persistent tile."""
+    """Only an unversioned endpoint could supply a requested persistent tile. A Deferred, so it never faults a build
+    (netfetch.FetchError: no revisit.fault for a Deferred); but asking again at once cannot change it (retry_soon:
+    areas._step skips the step for this pass instead of waiting on it as on a busy host; GitHub #1627)."""
+    retry_soon = False
+    area_why = "unpinned (read during play only)"   # (areas.reason: the saved area's note)
 
 
 class DemUnavailable(IOError):
@@ -1145,15 +1149,16 @@ class Dem:
     def _fetch_raw(self, src, z, x, y, url, path, miss, mk, kind):
         """Raw tile (z, x, y) from src's host (_download's network part): one download on the machine at a time
         (SINGLE_FLIGHT); bytes, or None for a 404 (remembered)."""
-        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind in SPECULATIVE
+        if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release and kind in SPECULATIVE + ("predownload",)
                 and not self._guesses_kept()
                 and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
             # (only the unversioned endpoint could serve it: no lock, no wait)
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
         if (src is MAPTERHORN and ENDPOINT_RELEASE != self.release
-                and (kind == "predownload" or kind in SPECULATIVE)
+                and kind in SPECULATIVE + ("predownload",)
                 and not (self.archives is not None and z >= mtarchive.MIN_ZOOM)):
-            # (this fork: a pre-download takes the live endpoint's stand-in; it is not a pinned tile)
+            # (this fork, endpoint sessions only: a look-ahead or a pre-download takes the live endpoint's answer, kept
+            # on disk apart from the pinned release; elsewhere the Unpinned above, as in 1.11.1)
             return self._endpoint_standin(mk, url, kind)
         # (one folder of their own: not among the tiles, whose folders the map's cache view counts by name)
         lock = self._raw_lock(mk)
@@ -1220,7 +1225,7 @@ class Dem:
 
     def _endpoint_standin(self, mk, url, kind):
         """An unversioned demand answer. Even a cached 404 can affect a ground filter or an ancestor choice."""
-        if kind in SPECULATIVE and not self._guesses_kept():
+        if kind in SPECULATIVE + ("predownload",) and not self._guesses_kept():
             raise Unpinned(f"no pinned Mapterhorn tile for {self.release}", url, netfetch.host_of(url))
         if revisit.endpoint_session():
             # (tq187: the archives' binding is absent for this whole start, so a retry would read the endpoint again
@@ -1234,8 +1239,7 @@ class Dem:
         if entry is not None and time.monotonic() < entry[0]:
             data = entry[1]
         else:
-            path = self._standin_path(mk) if STANDIN_DISK and (kind == "predownload" or revisit.endpoint_session()) \
-                else None
+            path = self._standin_path(mk) if self._guesses_kept() else None
             found, data = self._standin_read(path)
             if not found:
                 try:

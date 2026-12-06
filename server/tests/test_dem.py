@@ -1210,15 +1210,12 @@ class ReleaseIsolationTest(unittest.TestCase):
                 self.assertFalse(reader.has(*key))
                 self.assertFalse(reader._known_miss(*key))
                 self.assertFalse(Path(reader._path(src, *key)).exists())
-                for kind in ("background", "prefetch"):
+                for kind in ("predownload", "background", "prefetch"):
                     with self.assertRaises(demmod.Unpinned):
                         reader._download(src, *key, kind=kind)
-                # (this fork: a pre-download may use the endpoint stand-in, so it no longer refuses)
-                got = reader._download(src, *key, kind="predownload")
-                self.assertEqual(got is None, x == 1)
             self.assertEqual(fake.asked(), [(11, 1, 3), (11, 2, 3)])
-            self.assertEqual(reader.stats_snapshot()[counter], 6)
-            self.assertEqual(demmod.netfetch.process_details()[counter] - before, 6)
+            self.assertEqual(reader.stats_snapshot()[counter], 4)
+            self.assertEqual(demmod.netfetch.process_details()[counter] - before, 4)
 
     def test_endpoint_memory_expires_and_stays_bounded(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1252,14 +1249,11 @@ class ReleaseIsolationTest(unittest.TestCase):
             fake = FakeFetcher()
             reader = demmod.Dem(root, fetcher=fake)
             with mock.patch.object(demmod.xproc, "once", side_effect=AssertionError("locked")):
-                for kind in ("prefetch", "background"):
+                for kind in ("prefetch", "background", "predownload"):
                     with self.assertRaises(demmod.Unpinned):
                         reader._fetch_raw(demmod.MAPTERHORN, 11, 1, 3, "https://x/11/1/3.webp", "p", "m",
                                           ("k", 11, 1, 3), kind)
-                # (this fork: a pre-download asks the endpoint stand-in before the lock, so it does not raise)
-                self.assertEqual(reader._fetch_raw(demmod.MAPTERHORN, 11, 1, 3, "https://x/11/1/3.webp", "p", "m",
-                                                   ("k", 11, 1, 3), "predownload"), b"png")
-            self.assertEqual(fake.calls, [("https://x/11/1/3.webp", "predownload")])
+            self.assertEqual(fake.calls, [])
 
     def test_bad_endpoint_answer_leaves_pinned_replacement_intact(self):
         src, key = demmod.MAPTERHORN, (12, 701, 1500)
