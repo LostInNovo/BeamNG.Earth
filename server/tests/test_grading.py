@@ -387,6 +387,12 @@ class GradePointsTest(unittest.TestCase):
 class AbutmentTest(unittest.TestCase):
     """GitHub #38 (the D1 near Presov): a motorway onto a bridge over a road in a cutting 8 m under it."""
 
+    def setUp(self):
+        # (this fork turns the abutment fill off by default: these check the fill itself)
+        patch = unittest.mock.patch.object(grading, "ABUT_FILL_ON", True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_fill_keeps_the_grade_down_the_embankment(self):
         d = np.arange(0.0, 100.0, grading.PROFILE_STEP)
         road = 372.8 + 0.01 * d                 # the road on its embankment, rising 1 % away from the bridge
@@ -1404,6 +1410,12 @@ class UnderDipTest(unittest.TestCase):
 
 
 class UnderpassShortfallTest(unittest.TestCase):
+
+    def setUp(self):
+        # (this fork turns the abutment fill off by default: these check the fill itself)
+        patch = unittest.mock.patch.object(grading, "ABUT_FILL_ON", True)
+        patch.start()
+        self.addCleanup(patch.stop)
     def test_road_under_gives_way_for_what_the_ramps_could_not_raise(self):
         """A local road's bridge over a motorway (the motorway never rises): with room for its ramps the overpass rises
         and the motorway stays; with frontage roads hugging both ends (the ramps held down) the motorway dips under it

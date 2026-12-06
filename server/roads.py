@@ -4878,8 +4878,65 @@ def deck_profile(lines, ground_fn, crossings=(), clear=None, grade=None, lift=No
                              level_clear)
         new = _deck_profile(lines, ground_fn, crossings, clear, grade, lift, levels, widths, pins, crest, fast,
                             level_clear)
-        return new if _no_worse(lines, base, new) else base
-    return _deck_profile(lines, ground_fn, crossings, clear, grade, lift, levels, widths, pins, None, fast, level_clear)
+        return _mate_decks(lines, new if _no_worse(lines, base, new) else base, ground_fn, crossings, lift)
+    return _mate_decks(lines, _deck_profile(lines, ground_fn, crossings, clear, grade, lift, levels, widths, pins, None,
+                                            fast, level_clear), ground_fn, crossings, lift)
+
+
+# A short deck with nothing crossing under it takes one smooth curve between its two end heights, leaving each end at the
+# slope of the road it joins (a cubic Hermite), as a road designer would join them: CD 109 (UK) asks a vertical curve at
+# every change of gradient. The deck solver above holds a clearance over whatever the ground does beneath and made a
+# hump 0.7 m over its approaches on the A85's rail bridge at Lochawe, 6 % up and 6 % down within 40 m, where the real
+# deck runs on level from the road (Street View, May 2026). Kept only where the curve stands the deck's own clearance
+# over the ground under it, so a bridge over a hollow is as before. BNE_DECK_MATE=off turns it off.
+DECK_MATE = os.environ.get("BNE_DECK_MATE", "on") != "off"
+DECK_MATE_MAX_M = 120.0     # m: longer decks keep their own design
+DECK_MATE_SLOPE_AT = 12.0   # m outside an abutment the approach's slope is read at (as deck_curve's end slopes)
+DECK_MATE_MAX_SLOPE = 0.08  # m/m: no steeper than the approach ramps' limit (APPROACH_GRADE)
+DECK_MATE_END_M = 4.0       # m at each end where the clearance over the ground is not asked
+DECK_MATE_MIN_HUMP_M = 0.15  # m: the deck already within this of the curve is left as it is
+
+
+def mate_deck(line, z, ground_fn, lift):
+    """z (the deck's heights along line (k, 2), every vertex) replaced by the Hermite curve through its two end heights
+    at the approach slopes, or z itself: when the deck is longer than DECK_MATE_MAX_M, the curve would stand under the
+    ground plus lift anywhere, or it is within DECK_MATE_MIN_HUMP_M of z already. Pure given ground_fn."""
+    xy = np.asarray(line, np.float64)[:, :2]
+    z = np.asarray(z, np.float64)
+    if len(xy) < 2 or len(z) != len(xy) or not np.isfinite(z[[0, -1]]).all():
+        return z
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    L = float(s[-1])
+    if L < 4.0 or L > DECK_MATE_MAX_M:
+        return z
+    t0 = (xy[0] - xy[min(2, len(xy) - 1)]) / max(float(dnp.hypot(*(xy[0] - xy[min(2, len(xy) - 1)]))), 1e-9)
+    t1 = (xy[-1] - xy[max(-3, -len(xy))]) / max(float(dnp.hypot(*(xy[-1] - xy[max(-3, -len(xy))]))), 1e-9)
+    a = DECK_MATE_SLOPE_AT
+    probe = np.array([xy[0], xy[0] + t0 * a, xy[-1], xy[-1] + t1 * a])
+    g = np.asarray(ground_fn(np.vstack([probe, xy])), np.float64)
+    if not np.isfinite(g[:4]).all():
+        return z
+    cap = DECK_MATE_MAX_SLOPE
+    m0 = float(np.clip((g[0] - g[1]) / a, -cap, cap))      # the slope along the deck at its start (the road arrives rising)
+    m1 = float(np.clip((g[3] - g[2]) / a, -cap, cap))      # ... and at its end, going on
+    u = s / L
+    h00, h10, h01, h11 = 2 * u**3 - 3 * u**2 + 1, u**3 - 2 * u**2 + u, -2 * u**3 + 3 * u**2, u**3 - u**2
+    curve = h00 * z[0] + h10 * L * m0 + h01 * z[-1] + h11 * L * m1
+    under = g[4:]
+    inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)      # (the ends rest on the ground by design)
+    if np.isfinite(under[inner]).all() and (curve[inner] < under[inner] + lift - 1e-6).any():
+        return z
+    if float(np.abs(curve - z).max()) < DECK_MATE_MIN_HUMP_M:
+        return z
+    return curve
+
+
+def _mate_decks(lines, zs, ground_fn, crossings, lift):
+    """deck_profile's result with mate_deck on a lone short deck that nothing crosses under."""
+    if not DECK_MATE or len(lines) != 1 or len(crossings) or zs is None or len(zs) != 1:
+        return zs
+    lift = DECK_CLEAR if lift is None else lift
+    return [mate_deck(lines[0], zs[0], ground_fn, lift)]
 
 
 def _no_worse(lines, base, new):

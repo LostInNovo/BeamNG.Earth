@@ -472,7 +472,11 @@ APPROACH_CAP_GRADE = 0.10   # steepest grade a ramp falls at where a road beside
 # the deck end, taken from that ground, sat 1.4 m under the road 2 m on (a 12 % deck and a step at 55 mph). A road ending
 # at a bridge whose last ABUT_NEAR_M fall much more steeply toward it than its own grade further on keeps that grade to
 # its end instead, as the fill under a real approach does (every class, motorways too).
-ABUT_FILL_ON = os.environ.get("BNE_ABUT_FILL", "on") != "off"
+# This fork: off unless BNE_ABUT_FILL=on. With the approach ramps (APPROACH_ON) also raising the road toward a deck, the
+# two added up: at the A85 rail bridge at Lochawe the road stood 2.2 m over the straight line between its approaches,
+# at up to 65 % (hump over its deck), and 0.4 m / 6 % with the fill off (measured 2026-12-06; the ramps off gave
+# 0.3 m / 7 %). The deck solver already takes its ends from the ground at the abutment.
+ABUT_FILL_ON = os.environ.get("BNE_ABUT_FILL", "off") == "on"
 # A road split at a junction (the map's segments end at every one) is smoothed as one: each part's profile also samples
 # the ground along the straightest part that goes on from its end, so the parts meet at one height. Each was smoothed
 # alone, and on a slope each end took the average of its own side: on BR-381's 20 % grades the next part began 2 m
