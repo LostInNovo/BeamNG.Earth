@@ -8905,6 +8905,11 @@ class BridgeProfiles:
             log.debug("bridge clearance below %.1f m target: %s; abutment/grade or map constraints prevent full headroom",
                       MIN_BRIDGE_HEADROOM_M, [(comp[i], round(h, 2)) for i, h in deficits[:3]])
         out = final if (ons and not over) else self._observed(comp, pool, lines, zs, pins=pins)
+        if DECK_BROW and len(out) == 1:
+            # (the measured deck, lidar's straight run between the ends, replaced the solve's shape in _observed above,
+            # so the brow is drawn on what is going out, not on the solve: measured 2026-12-06 at Lochawe, the brow
+            # on the solve alone never showed)
+            out = _mate_decks(lines, out, base, required + rails + water, DECK_CLEAR)
         hook = DECK_Z_HOOK
         if hook is not None:
             # (a carriageway's deck: the height its roads and decks were solved for together, grading's

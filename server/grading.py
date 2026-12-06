@@ -477,6 +477,11 @@ APPROACH_CAP_GRADE = 0.10   # steepest grade a ramp falls at where a road beside
 # at up to 65 % (hump over its deck), and 0.4 m / 6 % with the fill off (measured 2026-12-06; the ramps off gave
 # 0.3 m / 7 %). The deck solver already takes its ends from the ground at the abutment.
 ABUT_FILL_ON = os.environ.get("BNE_ABUT_FILL", "off") == "on"
+# ... but a road whose approach is never raised (APPROACH_SKIP: motorway, trunk) has no ramps to add up with: its end keeps
+# the fill (as upstream, every class). At Lochawe the A85's last 12 m ran 0.3 m under the rise before it and dipped 0.3 m
+# into the abutment (the DTM falls off the bridge's edge into the gorge; the road is 0.5 m up at 4 m before, measured
+# 2026-12-06: the user's "all uphill, no hump before the bridge"). BNE_ABUT_FILL_MAJOR=off: the road's end as it was.
+ABUT_FILL_MAJOR_ON = os.environ.get("BNE_ABUT_FILL_MAJOR", "on") != "off"
 # A road split at a junction (the map's segments end at every one) is smoothed as one: each part's profile also samples
 # the ground along the straightest part that goes on from its end, so the parts meet at one height. Each was smoothed
 # alone, and on a slope each end took the average of its own side: on BR-381's 20 % grades the next part began 2 m
@@ -1201,7 +1206,7 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
                 zx = zx.copy()
                 zx[nb:nb + len(xy)] = np.where(np.isfinite(o), o, zx[nb:nb + len(xy)])
         ab = (False, False)
-        if abut is not None and ABUT_FILL_ON:
+        if abut is not None and (ABUT_FILL_ON or (ABUT_FILL_MAJOR_ON and spec.cls in APPROACH_SKIP and not _is_link(spec))):
             ab = (bool(abut[j][0]), bool(abut[j][1]))
             if ab[0] and nb:            # (no extension past an end onto a bridge)
                 zx, nb = zx[nb:], 0
