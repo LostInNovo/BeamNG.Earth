@@ -437,7 +437,7 @@ def ground(frame, cells, urban=None, widths=None, left_hand=False):
         placement = roads.placement_context(cells, urban, widths, left_hand)    # (the mains where build_tile draws them)
 
         def placed(fid, spec, pts, lon, lat):
-            if not placement.on:
+            if not placement.active:
                 return pts
             f, i = copies[fid][0]
             sh = placement.shift(f, i, lon, lat, spec, fid)
@@ -453,7 +453,7 @@ def ground(frame, cells, urban=None, widths=None, left_hand=False):
             return get
 
         def dense(fid, spec, pts):          # (a moved main sampled where its shift changes)
-            if not placement.on:
+            if not placement.active:
                 return pts
             f, i = copies[fid][0]
             return placement.dense(f, i, pts, spec, fid)

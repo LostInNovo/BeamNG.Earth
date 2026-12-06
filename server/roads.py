@@ -2952,7 +2952,7 @@ PLACEMENT_SAMPLE_M = 5.0            # m at most between the points a moved line 
 # moved sideways by tan(half the turn) x u (1 - u / span)^2, u the distance from the joint (zero at the joint and span m
 # on, the slope there turning its heading half the way): the corner becomes a smooth bend, a few decimetres at most.
 # Only where a deck's end meets a ground road's (or another deck's) end and no other road does. BNE_CORNER_ROUND=off.
-CORNER_ON = os.environ.get("BNE_CORNER_ROUND", "on") not in ("off", "0", "false")
+CORNER_ON = os.environ.get("BNE_CORNER_ROUND", "on").strip().lower() not in ("off", "0", "no", "false")
 CORNER_MIN_T = 0.035                # tan(half the turn): under this (4 degrees) the corner is left
 CORNER_MAX_T = 0.5                  # ... over this (53 degrees) it is a real turn, a junction: left
 CORNER_SPAN_M = 16.0                # m each side of the joint
@@ -5017,7 +5017,7 @@ def mate_deck(line, z, ground_fn, lift):
     curve = h00 * z[0] + h10 * L * m0 + h01 * z[-1] + h11 * L * m1
     under = g[4:]
     inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)      # (the ends rest on the ground by design)
-    if np.isfinite(under[inner]).all() and (curve[inner] < under[inner] + lift - 1e-6).any():
+    if not np.isfinite(under[inner]).all() or (curve[inner] < under[inner] + lift - 1e-6).any():
         return z
     if float(np.abs(curve - z).max()) < DECK_MATE_MIN_HUMP_M:
         return z
@@ -5074,7 +5074,7 @@ def brow_deck(line, z, ground_fn, lift, crossings=()):
     new = np.where(t <= a, hermite(np.minimum(t, a), 0.0, a, zl, zb, m0, 0.0), hermite(np.maximum(t, a), a, L, zb, zh, 0.0, 0.0))
     under = g[2:]
     inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)
-    if np.isfinite(under[inner]).all() and (new[inner] < under[inner] + lift - 1e-6).any():
+    if not np.isfinite(under[inner]).all() or (new[inner] < under[inner] + lift - 1e-6).any():
         return z
     for cr in crossings:
         if int(cr[0]) == 0 and (float(np.interp(float(cr[1]), s, new)) < float(np.interp(float(cr[1]), s, z)) - DECK_BROW_KEEP_M):

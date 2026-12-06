@@ -321,7 +321,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     copies = roadsmod.copies_of(feats_list)     # (each joint's taper from its own cell: roads.joint_desc)
     import geodesy
     placement = roadsmod.placement_context(feats_list, urban_fn, widths)   # (where the road tiles draw them)
-    pfr = geodesy.EnuFrame(la_c, lo_c) if placement.on else None
+    pfr = geodesy.EnuFrame(la_c, lo_c) if placement.active else None
 
     def taper_of(f):
         return roadsmod.road_tapers(f, urban_fn, widths)
