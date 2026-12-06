@@ -5088,6 +5088,10 @@ DECK_BROW_OVER_M = 0.05         # m the brow stands over its higher end
 DECK_BROW_MAX_SLOPE = 0.08      # m/m: the approach's slope read at the lower end, no more than this
 DECK_BROW_MIN_RISE_M = 0.2      # m: a deck whose ends are closer in height than this is left as it is
 DECK_BROW_KEEP_M = 0.15         # m the new deck may stand under the solved one where something crosses under it
+DECK_BROW_MIN_GRADE = 0.03      # m/m: a deck whose straight line between its ends climbs less than this (average) has no brow: it
+                                # already runs as gently as its approaches (a 14 m deck on the A85 at the Bridge of Awe, 0.3 m
+                                # between its ends, 2 %, rose 0.3 m in its first 3 m, a 7-10 % ramp onto its flat top; the user,
+                                # 2026-12-06: "the same ramp effect")
 
 
 def brow_deck(line, z, ground_fn, lift, crossings=()):
@@ -5104,7 +5108,7 @@ def brow_deck(line, z, ground_fn, lift, crossings=()):
     L = float(s[-1])
     if L < 8.0 or L > DECK_MATE_MAX_M:
         return z
-    if abs(float(z[-1] - z[0])) < DECK_BROW_MIN_RISE_M:
+    if abs(float(z[-1] - z[0])) < max(DECK_BROW_MIN_RISE_M, DECK_BROW_MIN_GRADE * L):
         # (ends nearly level: no brow, but a deck never sags under the straight line between them: the measured one
         # dipped 0.2 m between its abutments at Lochawe, 2026-12-06. Only ever raised: its clearances stand.)
         line_z = z[0] + (z[-1] - z[0]) * s / max(L, 1e-9)

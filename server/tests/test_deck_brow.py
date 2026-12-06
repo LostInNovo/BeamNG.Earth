@@ -44,7 +44,7 @@ class BrowTest(unittest.TestCase):
 
     def test_left_alone_when_short_flat_over_ground_or_missing_a_crossing_height(self):
         line = deck()
-        z = np.linspace(0.0, 1.0, len(line))
+        z = np.linspace(0.0, 1.6, len(line))
         np.testing.assert_array_equal(roads.brow_deck(line, np.full(len(line), 0.5), ground(), 0.05), np.full(len(line), 0.5))
         np.testing.assert_array_equal(roads.brow_deck(deck(30, 300.0), np.linspace(0, 3, 30), ground(), 0.05), np.linspace(0, 3, 30))
         high = lambda p: np.where(np.asarray(p)[:, 0] < 0, 0.0, 5.0)                      # ground standing over the curve
@@ -62,6 +62,13 @@ class BrowTest(unittest.TestCase):
         self.assertTrue((got >= z[0] + (z[-1] - z[0]) * s / 42.0 - 1e-9).all())
         self.assertEqual(float(got[0]), float(z[0]))
         self.assertEqual(float(got[-1]), float(z[-1]))
+
+    def test_a_short_deck_with_gentle_ends_gets_no_brow(self):
+        """The Bridge of Awe's 14 m deck: 0.27 m between its ends (about 2 %), the brow made a 7-10 % ramp onto it."""
+        line = deck(8, 14.0)
+        s = line[:, 0]
+        z = -0.30 + 0.27 * s / 14.0
+        np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.022), 0.05), z)
 
 
 if __name__ == "__main__":
