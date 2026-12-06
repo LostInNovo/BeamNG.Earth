@@ -28,8 +28,15 @@ The `precache-fixes` branch holds the local fixes used for those regions:
    and `keep()` then skipped storing new ones, so every anchor rebuilt ~463 tiles), a 90 km `--far-radius` in the
    launchers, and the cold/warm stress harness in `tools/ad_stress.py`; docs in `docs/LOADING_PERF.md`.
 
-These are local workarounds, not upstream releases. See `LOCAL-FIX.md` for the details and revert
-instructions, and the two upstream issues for the real fixes.
+8. **Bridges that join the road (2026-12, branch `claude/scotland-bridges-perf`, on 1.11.1-beta)** — a deck
+   keeps the height of the road beside each end (Scottish LiDAR), climbs to a brow a third of the way along and
+   never sags (`BNE_DECK_BROW`, `roads.brow_deck`); trunk and motorway ends keep the abutment fill so the road
+   climbs on to the bridge (`BNE_ABUT_FILL_MAJOR`); a bridge and the road it meets leave their joint along one
+   heading (`BNE_CORNER_ROUND`, `roads.Placement.corners`); hilltops keep their crest (`BNE_CREST_KEEP`); a stream
+   under a road gets a culvert, not a launch ramp (`riverlines._culverts`); a Scottish road cell with a bridge no
+   longer fails to read (`roadz._scot`). `tools/air_tracker.py` logs every launch into the air.
+
+These are local workarounds, not upstream releases; the two upstream issues have the real fixes.
 
 ## Working on this fork
 
