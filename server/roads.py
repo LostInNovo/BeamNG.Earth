@@ -12412,7 +12412,8 @@ DECK_HOLES = os.environ.get("BNE_DECK_HOLES", "on") != "off"
 DECK_HOLE_END_M = 4.0       # m from a deck's ends no hole is cut (the approaches are the ground road's)
 DECK_HOLE_MIN_WIDTH_M = 5.0  # m: no hole for a narrower deck (a service track's bridge going off an abutment lies under the road's own
                             # ground there: its cut was a hole in the A82 after the bridge, the user, 2026-12-07)
-DECK_HOLE_SIDE_M = 0.4      # m past a deck's sides the terrain is cut as well
+DECK_HOLE_SIDE_M = -1.0     # m past a deck's sides the terrain is cut (negative: in from them; a hole takes whole squares, 1 m, and one
+                            # reaching past the wall was a square pit beside the bridge with the sea showing in it, 2026-12-07)
 DECK_HOLE_ABOVE_M = 0.05    # m under a deck's surface: the terrain from there up is a hole (it would come through it) ...
 DECK_HOLE_EASE_M = 0.4      # m more at a deck's end, falling to nothing DECK_HOLE_EASE_AT in: the approach's ground runs a little
 DECK_HOLE_EASE_AT = 8.0     # over the first metres of the deck (it is the road there: cut, it showed the water under it)
