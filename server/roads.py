@@ -5097,28 +5097,41 @@ DECK_BROW_MIN_GRADE = 0.03      # m/m: a deck whose straight line between its en
                                 # 2026-12-06: "the same ramp effect")
 
 
+STEEP_DECK_STEP_M = 1.0     # m between the stations along a steep deck where the ground under it is read
+STEEP_DECK_SIDE_M = 3.5     # m either side of its line the ground is read too (a bank beside the lane came up through the deck)
+STEEP_DECK_END_M = 1.0      # m at each end where the clearance over the ground is not asked
+
+
 def _steep_deck(xy, z, s, L, ground_fn, lift):
     """z (a deck whose ends are far apart in height) as the straight line between its end heights, or where the ground
     under it stands over that line, the shortest path above the ground plus lift between them (the upper hull of the
-    ends and the ground points: straight pieces, only ever bending down along the deck). The solver's own deck had a
-    0.8 m bump three metres from its high end, then fell 25-30 %, onto a flat road (the A82 near Glenachulish, 24 m,
-    4.1 m between its ends; the user, 2026-12-07: "irl the road smoothly transitions in a straight line ... a
-    continuation of the road"). z itself where the ground cannot be read. Pure."""
-    g = np.asarray(ground_fn(xy), np.float64)
-    inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)
-    if not np.isfinite(g[inner]).all():
+    ends and the ground read every STEEP_DECK_STEP_M along it and STEEP_DECK_SIDE_M to each side: straight pieces, only
+    ever bending down along the deck). The solver's own deck had a 0.8 m bump three metres from its high end, then fell
+    25-30 %, onto a flat road (the A82 near Glenachulish, 24 m, 4.1 m between its ends; the user, 2026-12-07: "irl the
+    road smoothly transitions in a straight line ... a continuation of the road"), and the straight one let the bank
+    beside the lane through ("some land clipping into it"). z itself where the ground cannot be read. Pure."""
+    n = max(int(np.ceil(L / STEEP_DECK_STEP_M)), 2)
+    st = np.linspace(0.0, L, n + 1)
+    px_, py_ = np.interp(st, s, xy[:, 0]), np.interp(st, s, xy[:, 1])
+    tx, ty = np.gradient(px_), np.gradient(py_)
+    nrm = np.maximum(np.hypot(tx, ty), 1e-9)
+    nx, ny = -ty / nrm, tx / nrm
+    pts = np.vstack([np.c_[px_ + nx * o, py_ + ny * o] for o in (0.0, -STEEP_DECK_SIDE_M, STEEP_DECK_SIDE_M)])
+    g = np.asarray(ground_fn(pts), np.float64).reshape(3, n + 1)
+    inner = (st > STEEP_DECK_END_M) & (st < L - STEEP_DECK_END_M)
+    if not np.isfinite(g[:, inner]).all():
         return z
+    gm = g.max(axis=0)
     keep = np.flatnonzero(inner)
-    px = np.r_[s[0], s[keep], s[-1]]
-    py = np.r_[z[0], np.maximum(g[keep] + lift, -np.inf), z[-1]]
+    hx = np.r_[0.0, st[keep], L]
+    hy = np.r_[z[0], gm[keep] + lift, z[-1]]
     hull = []
-    for p in zip(px, py):                           # (Andrew's monotone chain, the upper half)
+    for p in zip(hx, hy):                           # (Andrew's monotone chain, the upper half)
         while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (p[1] - hull[-2][1])
                                   - (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0])) >= 0:
             hull.pop()
         hull.append(p)
-    hx, hy = np.array([h[0] for h in hull]), np.array([h[1] for h in hull])
-    out = np.interp(s, hx, hy)
+    out = np.interp(s, [h[0] for h in hull], [h[1] for h in hull])
     out[0], out[-1] = z[0], z[-1]
     return out
 
