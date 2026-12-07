@@ -12411,7 +12411,9 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
 DECK_HOLES = os.environ.get("BNE_DECK_HOLES", "on") != "off"
 DECK_HOLE_END_M = 2.0       # m from a deck's ends no hole is cut (the approaches are the ground road's)
 DECK_HOLE_SIDE_M = 0.4      # m past a deck's sides the terrain is cut as well
-DECK_HOLE_ABOVE_M = 0.05    # m under a deck's surface: the terrain from there up is a hole (it would come through it)
+DECK_HOLE_ABOVE_M = 0.05    # m under a deck's surface: the terrain from there up is a hole (it would come through it) ...
+DECK_HOLE_EASE_M = 0.4      # m more at a deck's end, falling to nothing DECK_HOLE_EASE_AT in: the approach's ground runs a little
+DECK_HOLE_EASE_AT = 8.0     # over the first metres of the deck (it is the road there: cut, it showed the water under it)
 
 
 def deck_hole_mask(parts, u, cx, cy, square):
@@ -12449,7 +12451,9 @@ def deck_hole_mask(parts, u, cx, cy, square):
             at = arc[k] + t * seg[k]
             zz = z[k] + t * (z[k + 1] - z[k])
             sub = u[iy0:iy1, ix0:ix1]
-            hit = (dist <= hw) & (at > DECK_HOLE_END_M) & (at < L - DECK_HOLE_END_M) & (sub > zz - DECK_HOLE_ABOVE_M)
+            ends = np.minimum(at, L - at)
+            tol = DECK_HOLE_ABOVE_M - DECK_HOLE_EASE_M * np.clip(1.0 - ends / DECK_HOLE_EASE_AT, 0.0, 1.0)   # (< 0: over it)
+            hit = (dist <= hw) & (at > DECK_HOLE_END_M) & (at < L - DECK_HOLE_END_M) & (sub > zz - tol)
             mask[iy0:iy1, ix0:ix1] |= hit
     return mask
 
