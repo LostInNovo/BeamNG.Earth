@@ -5097,6 +5097,24 @@ DECK_BROW_MIN_GRADE = 0.03      # m/m: a deck whose straight line between its en
                                 # 2026-12-06: "the same ramp effect")
 
 
+def _steep_deck(xy, z, s, L, ground_fn, lift):
+    """z (a deck whose ends are far apart in height) as one smooth S between its end heights, level at each end (the
+    cubic smoothstep: no kink where it meets the road, steepest in the middle), no lower than the ground under it plus
+    lift and never rising again once it has fallen from its high end. The solver's own deck had a 0.8 m bump three metres
+    from its high end, then fell 25-30 %, onto a flat road (the A82 near Glenachulish, 24 m, 4.1 m between its ends; the
+    user, 2026-12-07: "irl the road is 1 smooth transition"). z itself where the ground cannot be read. Pure."""
+    g = np.asarray(ground_fn(xy), np.float64)
+    inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)
+    if not np.isfinite(g[inner]).all():
+        return z
+    u = s / L
+    curve = z[0] + (z[-1] - z[0]) * (3 * u**2 - 2 * u**3)
+    out = np.maximum(curve, np.where(inner, g + lift, -np.inf))
+    out = np.minimum.accumulate(out) if z[0] > z[-1] else np.maximum.accumulate(out[::-1])[::-1]
+    out[0], out[-1] = z[0], z[-1]
+    return out
+
+
 def brow_deck(line, z, ground_fn, lift, crossings=()):
     """z (the deck's heights along line (k, 2)) as two cubic pieces: from its lower end at the approach's slope up to a
     brow DECK_BROW_AT of the way along (level there, DECK_BROW_OVER_M over the higher end), then down to the higher end
@@ -5112,8 +5130,14 @@ def brow_deck(line, z, ground_fn, lift, crossings=()):
     if L < 8.0 or L > DECK_MATE_MAX_M:
         return z
     rise = abs(float(z[-1] - z[0]))
-    if rise < max(DECK_BROW_MIN_RISE_M, DECK_BROW_MIN_GRADE * L) or rise > DECK_BROW_MAX_GRADE * L:
-        # (ends nearly level, or far apart: no brow, but a deck never sags under the straight line between them: the measured one
+    if rise > DECK_BROW_MAX_GRADE * L:
+        new = _steep_deck(xy, z, s, L, ground_fn, lift)
+        for cr in crossings:                         # (something passes under it: the solver's clearance there stands)
+            if int(cr[0]) == 0 and (float(np.interp(float(cr[1]), s, new)) < float(np.interp(float(cr[1]), s, z)) - DECK_BROW_KEEP_M):
+                return z
+        return new
+    if rise < max(DECK_BROW_MIN_RISE_M, DECK_BROW_MIN_GRADE * L):
+        # (ends nearly level: no brow, but a deck never sags under the straight line between them: the measured one
         # dipped 0.2 m between its abutments at Lochawe, 2026-12-06. Only ever raised: its clearances stand.)
         line_z = z[0] + (z[-1] - z[0]) * s / max(L, 1e-9)
         return np.maximum(z, line_z) if (line_z - z).max() > 0.02 else z

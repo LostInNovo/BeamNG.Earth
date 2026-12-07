@@ -70,14 +70,28 @@ class BrowTest(unittest.TestCase):
         z = -0.30 + 0.27 * s / 14.0
         np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.022), 0.05), z)
 
-    def test_a_steep_deck_keeps_the_solvers_line(self):
-        """A 24 m deck 4.4 m higher at one end (the A82 near Glenachulish): the brow made a 50 % wedge at its low end."""
+    def test_a_steep_deck_is_one_smooth_curve_over_the_ground(self):
+        """The A82 near Glenachulish: 24.3 m, 4.1 m between its ends. The solver's deck bumped 0.8 m three metres from its
+        high end then fell 25-30 % onto a flat road."""
+        s = np.linspace(0.0, 24.3, 9)
+        line = np.c_[s, np.zeros(9)]
+        z = np.array([17.51, 18.32, 17.43, 16.54, 16.06, 15.59, 15.11, 14.22, 13.41])
+        g = np.array([17.51, 17.22, 16.88, 15.78, 14.57, 12.87, 13.17, 13.37, 13.41])
+        got = roads.brow_deck(line, z, lambda p: np.interp(np.asarray(p)[:, 0], s, g), 0.05)
+        self.assertEqual(float(got[0]), 17.51)
+        self.assertEqual(float(got[-1]), 13.41)
+        self.assertTrue((np.diff(got) <= 1e-9).all())                                       # falls all the way: no bump
+        self.assertLess(float(np.abs(np.diff(got) / np.diff(s)).max()), 0.27)               # (the solver's: 0.30 and a bump)
+        self.assertLess(float(np.abs(np.diff(got) / np.diff(s))[[0, -1]].max()), 0.08)      # level at its ends
+        inner = (s > roads.DECK_MATE_END_M) & (s < 24.3 - roads.DECK_MATE_END_M)
+        self.assertTrue((got[inner] >= g[inner] + 0.05 - 1e-9).all())
+
+    def test_a_steep_deck_over_something_keeps_the_solvers_clearance(self):
         line = deck(12, 24.0)
-        z = -4.5 + 4.4 * line[:, 0] / 24.0
-        np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.09), 0.05), z)
-        sag = z - 0.4 * np.sin(np.pi * line[:, 0] / 24.0)                 # the measured deck steepened to a brow: 0.4 m under its line
-        got = roads.brow_deck(line, sag, ground(0.09), 0.05)
-        np.testing.assert_allclose(got, np.maximum(sag, z), atol=1e-9)
+        s = line[:, 0]
+        z = 4.4 - 4.4 * s / 24.0 + 1.5 * np.sin(np.pi * s / 24.0)                         # higher than the S at mid span
+        got = roads.brow_deck(line, z, ground(0.09), 0.05, [(0, 12.0, 9.0)])
+        np.testing.assert_array_equal(got, z)
 
 
 if __name__ == "__main__":
