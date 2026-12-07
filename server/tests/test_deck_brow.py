@@ -91,6 +91,8 @@ class BrowTest(unittest.TestCase):
         self.assertTrue(mask[30:34, 20:30].all())
         self.assertFalse(mask[40, 40])
         self.assertFalse(mask[5:60, 5:60][u[5:60, 5:60] == 0.0].any())                    # nothing where the ground is under it
+        narrow = namedtuple("spec", "width")(3.5)                                          # (a service track's deck: none)
+        self.assertFalse(roads.deck_hole_mask([("a", narrow, xy, np.full(2, 1.5), 0.0)], u, 32.0, 32.0, sq).any())
         short = np.array([[10.0, 32.0], [13.0, 32.0]])                                    # (ends: no hole within 2 m of them)
         u2 = np.full((n, n), 5.0)
         m2 = roads.deck_hole_mask([("a", spec, short, np.full(2, 1.5), 0.0)], u2, 32.0, 32.0, sq)
