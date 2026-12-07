@@ -4259,6 +4259,18 @@ def _tunnel_holes(aid, frame, elev, keep, cx, cy, idx, info, g=None):
         import revisit
         revisit.fault()                 # (one without them is not kept: blockcache.py)
         return idx
+    try:                            # (a bank standing up through a bridge deck: cut)
+        dh = roadsmod.block_deck_holes(
+            _bridges(aid, frame, elev), lambda key: _s.md.cell(key, layers=("roads",), kind="demand").layers.get("roads"),
+            keep, cx, cy, heightmap.SQUARE)
+    except Exception:                   # no deck holes rather than no block
+        log.exception("deck holes of block (%s, %s)", cx, cy)
+        import revisit
+        revisit.fault()
+        dh = None
+    if dh is not None:
+        info["deckHoles"] = int(dh.sum())
+        holes = dh if holes is None else (holes | dh)
     import railunderpass            # (the railway stations' underpasses: their passages and pits are open where the ground was)
     under = railunderpass.holes(_s.md, frame, keep, cx, cy, heightmap.SQUARE, elev)
     if under is not None:

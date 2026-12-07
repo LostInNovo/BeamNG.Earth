@@ -5097,43 +5097,13 @@ DECK_BROW_MIN_GRADE = 0.03      # m/m: a deck whose straight line between its en
                                 # 2026-12-06: "the same ramp effect")
 
 
-STEEP_DECK_STEP_M = 1.0     # m between the stations along a steep deck where the ground under it is read
-STEEP_DECK_SIDE_M = 3.5     # m either side of its line the ground is read too (a bank beside the lane came up through the deck)
-STEEP_DECK_END_M = 1.0      # m at each end where the clearance over the ground is not asked
-
-
 def _steep_deck(xy, z, s, L, ground_fn, lift):
-    """z (a deck whose ends are far apart in height) as the straight line between its end heights, or where the ground
-    under it stands over that line, the shortest path above the ground plus lift between them (the upper hull of the
-    ends and the ground read every STEEP_DECK_STEP_M along it and STEEP_DECK_SIDE_M to each side: straight pieces, only
-    ever bending down along the deck). The solver's own deck had a 0.8 m bump three metres from its high end, then fell
-    25-30 %, onto a flat road (the A82 near Glenachulish, 24 m, 4.1 m between its ends; the user, 2026-12-07: "irl the
-    road smoothly transitions in a straight line ... a continuation of the road"), and the straight one let the bank
-    beside the lane through ("some land clipping into it"). z itself where the ground cannot be read. Pure."""
-    n = max(int(np.ceil(L / STEEP_DECK_STEP_M)), 2)
-    st = np.linspace(0.0, L, n + 1)
-    px_, py_ = np.interp(st, s, xy[:, 0]), np.interp(st, s, xy[:, 1])
-    tx, ty = np.gradient(px_), np.gradient(py_)
-    nrm = np.maximum(np.hypot(tx, ty), 1e-9)
-    nx, ny = -ty / nrm, tx / nrm
-    pts = np.vstack([np.c_[px_ + nx * o, py_ + ny * o] for o in (0.0, -STEEP_DECK_SIDE_M, STEEP_DECK_SIDE_M)])
-    g = np.asarray(ground_fn(pts), np.float64).reshape(3, n + 1)
-    inner = (st > STEEP_DECK_END_M) & (st < L - STEEP_DECK_END_M)
-    if not np.isfinite(g[:, inner]).all():
-        return z
-    gm = g.max(axis=0)
-    keep = np.flatnonzero(inner)
-    hx = np.r_[0.0, st[keep], L]
-    hy = np.r_[z[0], gm[keep] + lift, z[-1]]
-    hull = []
-    for p in zip(hx, hy):                           # (Andrew's monotone chain, the upper half)
-        while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (p[1] - hull[-2][1])
-                                  - (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0])) >= 0:
-            hull.pop()
-        hull.append(p)
-    out = np.interp(s, [h[0] for h in hull], [h[1] for h in hull])
-    out[0], out[-1] = z[0], z[-1]
-    return out
+    """z (a deck whose ends are far apart in height) as the straight line between its end heights. The solver's own
+    deck had a 0.8 m bump three metres from its high end, then fell 25-30 %, onto a flat road (the A82 near
+    Glenachulish, 24 m, 4.1 m between its ends; the user, 2026-12-07: "irl the road smoothly transitions in a straight
+    line ... a continuation of the road"; raised over the bank beside it the line grew "a sharp hump, a no no": the
+    land that comes through the deck is cut instead, deck_hole_mask). Pure."""
+    return z[0] + (z[-1] - z[0]) * s / max(L, 1e-9)
 
 
 def brow_deck(line, z, ground_fn, lift, crossings=()):
@@ -12436,6 +12406,78 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
         rm = railways.tunnel_hole_mask(rail, u, cx, cy, square)
         mask = rm if mask is None else (mask | rm)
     return mask
+
+
+DECK_HOLES = os.environ.get("BNE_DECK_HOLES", "on") != "off"
+DECK_HOLE_END_M = 2.0       # m from a deck's ends no hole is cut (the approaches are the ground road's)
+DECK_HOLE_SIDE_M = 0.4      # m past a deck's sides the terrain is cut as well
+DECK_HOLE_ABOVE_M = 0.05    # m under a deck's surface: the terrain from there up is a hole (it would come through it)
+
+
+def deck_hole_mask(parts, u, cx, cy, square):
+    """Where the terrain block (heights u [iy, ix], as tunnel_hole_mask) must be a hole for the bridge decks `parts`
+    ([(fid, spec, xy, z, lon)]: a BridgeProfiles' parts): the samples inside a deck's footprint (its half width +
+    DECK_HOLE_SIDE_M, not within DECK_HOLE_END_M of its ends) whose ground stands higher than the deck's surface less
+    DECK_HOLE_ABOVE_M: a bank beside the lane came up through the A82's deck near Glenachulish (the user, 2026-12-07:
+    "cut the land that comes through the bridge"). Pure."""
+    n = u.shape[0]
+    half = n * square / 2
+    x0, y0 = cx - half, cy - half
+    mask = np.zeros(u.shape, bool)
+    for _fid, spec, xy, z, _lon in parts:
+        xy = np.asarray(xy, np.float64)[:, :2]
+        z = np.asarray(z, np.float64)
+        if len(xy) < 2 or len(z) != len(xy) or not np.isfinite(z).all() or not np.isfinite(xy).all():
+            continue
+        hw = float(spec.width) / 2 + DECK_HOLE_SIDE_M
+        seg = np.maximum(dnp.hypot(*np.diff(xy, axis=0).T), 1e-9)
+        arc = np.r_[0.0, np.cumsum(seg)]
+        L = float(arc[-1])
+        if L <= 2 * DECK_HOLE_END_M:
+            continue
+        for k in range(len(xy) - 1):
+            a, b = xy[k], xy[k + 1]
+            lo, hi = np.minimum(a, b) - hw, np.maximum(a, b) + hw
+            ix0, ix1 = max(int(np.floor((lo[0] - x0) / square)), 0), min(int(np.ceil((hi[0] - x0) / square)) + 1, n)
+            iy0, iy1 = max(int(np.floor((lo[1] - y0) / square)), 0), min(int(np.ceil((hi[1] - y0) / square)) + 1, n)
+            if ix0 >= ix1 or iy0 >= iy1:
+                continue
+            gx, gy = np.meshgrid(x0 + np.arange(ix0, ix1) * square, y0 + np.arange(iy0, iy1) * square)
+            d = b - a
+            t = np.clip(((gx - a[0]) * d[0] + (gy - a[1]) * d[1]) / (seg[k] ** 2), 0.0, 1.0)
+            dist = np.hypot(gx - (a[0] + t * d[0]), gy - (a[1] + t * d[1]))
+            at = arc[k] + t * seg[k]
+            zz = z[k] + t * (z[k + 1] - z[k])
+            sub = u[iy0:iy1, ix0:ix1]
+            hit = (dist <= hw) & (at > DECK_HOLE_END_M) & (at < L - DECK_HOLE_END_M) & (sub > zz - DECK_HOLE_ABOVE_M)
+            mask[iy0:iy1, ix0:ix1] |= hit
+    return mask
+
+
+def block_deck_holes(bridges, cell_fn, keep, cx, cy, square):
+    """deck_hole_mask for a terrain block being built (heightmap.generate's keep: lat, lon, u), its decks from the map
+    cells under it through the anchor's BridgeProfiles; None where there are none or they cannot be read."""
+    if not DECK_HOLES or bridges is None:
+        return None
+    lat, lon, u = keep["lat"], keep["lon"], keep["u"]
+    cells = []
+    for k in mapcells.cells_for_points(lat, lon):
+        try:
+            cells.append(cell_fn(k))
+        except Exception as e:      # a cell not at hand (offline): no decks from it this time
+            log.debug("deck holes: cell %s: %s: %s", k, type(e).__name__, e)
+            cells.append(None)
+    half = u.shape[0] * square / 2
+    box = (cx - half - 10.0, cy - half - 10.0, cx + half + 10.0, cy + half + 10.0)
+    try:
+        parts = list(bridges.parts(cells, box))
+    except Exception as e:
+        (log.debug if isinstance(e, OSError) else log.warning)("deck holes: %s: %s", type(e).__name__, e)
+        return None
+    if not parts:
+        return None
+    mask = deck_hole_mask(parts, u, cx, cy, square)
+    return mask if mask.any() else None
 
 
 HOLE_ROAD_MARGIN = 0.3      # m past another road's carriageway no tunnel hole is cut (spare_carriageways)

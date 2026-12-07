@@ -70,24 +70,32 @@ class BrowTest(unittest.TestCase):
         z = -0.30 + 0.27 * s / 14.0
         np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.022), 0.05), z)
 
-    def test_a_steep_deck_is_a_straight_line_bending_only_over_the_ground(self):
+    def test_a_steep_deck_is_the_straight_line_between_its_ends(self):
         """The A82 near Glenachulish: 24.3 m, 4.1 m between its ends. The solver's deck bumped 0.8 m three metres from its
         high end then fell 25-30 % onto a flat road."""
         s = np.linspace(0.0, 24.3, 9)
         line = np.c_[s, np.zeros(9)]
         z = np.array([17.51, 18.32, 17.43, 16.54, 16.06, 15.59, 15.11, 14.22, 13.41])
-        g = np.array([17.51, 17.22, 16.88, 15.78, 14.57, 12.87, 13.17, 13.37, 13.41])
-        got = roads.brow_deck(line, z, lambda p: np.interp(np.asarray(p)[:, 0], s, g), 0.05)
-        self.assertEqual(float(got[0]), 17.51)
-        self.assertEqual(float(got[-1]), 13.41)
-        self.assertTrue((np.diff(got) <= 1e-9).all())                                       # falls all the way: no bump
-        slope = np.diff(got) / np.diff(s)
-        self.assertLess(float(np.abs(slope).max()), 0.20)                                   # (the solver's: 0.30)
-        self.assertTrue((np.diff(slope) <= 1e-9).all())                                     # only ever bending down
-        inner = (s > roads.DECK_MATE_END_M) & (s < 24.3 - roads.DECK_MATE_END_M)
-        self.assertTrue((got[inner] >= g[inner] + 0.05 - 0.03).all())                        # (the ground read every metre, not at the vertices)
-        low = roads.brow_deck(line, z, lambda p: np.full(len(p), -9.0), 0.05)               # nothing in the way: a line
-        np.testing.assert_allclose(low, 17.51 + (13.41 - 17.51) * s / 24.3, atol=1e-9)
+        got = roads.brow_deck(line, z, lambda p: np.full(len(p), 12.0), 0.05)
+        np.testing.assert_allclose(got, 17.51 + (13.41 - 17.51) * s / 24.3, atol=1e-9)
+
+    def test_the_land_standing_over_a_deck_is_a_hole(self):
+        from collections import namedtuple
+        spec = namedtuple("spec", "width")(9.6)
+        n, sq = 64, 1.0
+        u = np.zeros((n, n))                                  # sample (ix, iy) at (ix, iy) m, the block's centre (32, 32)
+        u[30:34, 20:30] = 5.0                                 # a bank across the deck's line, 3.5 m over it
+        u[40, 40] = 5.0                                       # a hill far from it
+        xy = np.array([[10.0, 32.0], [54.0, 32.0]])
+        mask = roads.deck_hole_mask([("a", spec, xy, np.full(2, 1.5), 0.0)], u, 32.0, 32.0, sq)
+        self.assertTrue(mask[30:34, 20:30].all())
+        self.assertFalse(mask[40, 40])
+        self.assertFalse(mask[5:60, 5:60][u[5:60, 5:60] == 0.0].any())                    # nothing where the ground is under it
+        short = np.array([[10.0, 32.0], [13.0, 32.0]])                                    # (ends: no hole within 2 m of them)
+        u2 = np.full((n, n), 5.0)
+        m2 = roads.deck_hole_mask([("a", spec, short, np.full(2, 1.5), 0.0)], u2, 32.0, 32.0, sq)
+        self.assertFalse(m2[:, :11].any())
+
 
     def test_a_steep_deck_over_something_keeps_the_solvers_clearance(self):
         line = deck(12, 24.0)
