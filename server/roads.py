@@ -12409,7 +12409,7 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
 
 
 DECK_HOLES = os.environ.get("BNE_DECK_HOLES", "on") != "off"
-DECK_HOLE_END_M = 2.0       # m from a deck's ends no hole is cut (the approaches are the ground road's)
+DECK_HOLE_END_M = 4.0       # m from a deck's ends no hole is cut (the approaches are the ground road's)
 DECK_HOLE_MIN_WIDTH_M = 5.0  # m: no hole for a narrower deck (a service track's bridge going off an abutment lies under the road's own
                             # ground there: its cut was a hole in the A82 after the bridge, the user, 2026-12-07)
 DECK_HOLE_SIDE_M = 0.4      # m past a deck's sides the terrain is cut as well
@@ -12450,14 +12450,16 @@ def deck_hole_mask(parts, u, cx, cy, square):
                 continue
             gx, gy = np.meshgrid(x0 + np.arange(ix0, ix1) * square, y0 + np.arange(iy0, iy1) * square)
             d = b - a
-            t = np.clip(((gx - a[0]) * d[0] + (gy - a[1]) * d[1]) / (seg[k] ** 2), 0.0, 1.0)
+            t_raw = ((gx - a[0]) * d[0] + (gy - a[1]) * d[1]) / (seg[k] ** 2)
+            t = np.clip(t_raw, 0.0, 1.0)
             dist = np.hypot(gx - (a[0] + t * d[0]), gy - (a[1] + t * d[1]))
             at = arc[k] + t * seg[k]
             zz = z[k] + t * (z[k + 1] - z[k])
             sub = u[iy0:iy1, ix0:ix1]
             ends = np.minimum(at, L - at)
             tol = DECK_HOLE_ABOVE_M - DECK_HOLE_EASE_M * np.clip(1.0 - ends / DECK_HOLE_EASE_AT, 0.0, 1.0)   # (< 0: over it)
-            hit = (dist <= hw) & (at > DECK_HOLE_END_M) & (at < L - DECK_HOLE_END_M) & (sub > zz - tol)
+            hit = ((t_raw >= 0.0) & (t_raw <= 1.0) & (dist <= hw) & (at > DECK_HOLE_END_M) & (at < L - DECK_HOLE_END_M)
+                   & (sub > zz - tol))      # (beside the deck, never off an end of it)
             mask[iy0:iy1, ix0:ix1] |= hit
     return mask
 
