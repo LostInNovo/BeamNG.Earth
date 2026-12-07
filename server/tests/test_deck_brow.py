@@ -70,7 +70,7 @@ class BrowTest(unittest.TestCase):
         z = -0.30 + 0.27 * s / 14.0
         np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.022), 0.05), z)
 
-    def test_a_steep_deck_is_one_smooth_curve_over_the_ground(self):
+    def test_a_steep_deck_is_a_straight_line_bending_only_over_the_ground(self):
         """The A82 near Glenachulish: 24.3 m, 4.1 m between its ends. The solver's deck bumped 0.8 m three metres from its
         high end then fell 25-30 % onto a flat road."""
         s = np.linspace(0.0, 24.3, 9)
@@ -81,10 +81,13 @@ class BrowTest(unittest.TestCase):
         self.assertEqual(float(got[0]), 17.51)
         self.assertEqual(float(got[-1]), 13.41)
         self.assertTrue((np.diff(got) <= 1e-9).all())                                       # falls all the way: no bump
-        self.assertLess(float(np.abs(np.diff(got) / np.diff(s)).max()), 0.27)               # (the solver's: 0.30 and a bump)
-        self.assertLess(float(np.abs(np.diff(got) / np.diff(s))[[0, -1]].max()), 0.08)      # level at its ends
+        slope = np.diff(got) / np.diff(s)
+        self.assertLess(float(np.abs(slope).max()), 0.20)                                   # (the solver's: 0.30)
+        self.assertTrue((np.diff(slope) <= 1e-9).all())                                     # only ever bending down
         inner = (s > roads.DECK_MATE_END_M) & (s < 24.3 - roads.DECK_MATE_END_M)
         self.assertTrue((got[inner] >= g[inner] + 0.05 - 1e-9).all())
+        low = roads.brow_deck(line, z, lambda p: np.full(len(p), -9.0), 0.05)               # nothing in the way: a line
+        np.testing.assert_allclose(low, 17.51 + (13.41 - 17.51) * s / 24.3, atol=1e-9)
 
     def test_a_steep_deck_over_something_keeps_the_solvers_clearance(self):
         line = deck(12, 24.0)

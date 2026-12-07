@@ -5098,19 +5098,27 @@ DECK_BROW_MIN_GRADE = 0.03      # m/m: a deck whose straight line between its en
 
 
 def _steep_deck(xy, z, s, L, ground_fn, lift):
-    """z (a deck whose ends are far apart in height) as one smooth S between its end heights, level at each end (the
-    cubic smoothstep: no kink where it meets the road, steepest in the middle), no lower than the ground under it plus
-    lift and never rising again once it has fallen from its high end. The solver's own deck had a 0.8 m bump three metres
-    from its high end, then fell 25-30 %, onto a flat road (the A82 near Glenachulish, 24 m, 4.1 m between its ends; the
-    user, 2026-12-07: "irl the road is 1 smooth transition"). z itself where the ground cannot be read. Pure."""
+    """z (a deck whose ends are far apart in height) as the straight line between its end heights, or where the ground
+    under it stands over that line, the shortest path above the ground plus lift between them (the upper hull of the
+    ends and the ground points: straight pieces, only ever bending down along the deck). The solver's own deck had a
+    0.8 m bump three metres from its high end, then fell 25-30 %, onto a flat road (the A82 near Glenachulish, 24 m,
+    4.1 m between its ends; the user, 2026-12-07: "irl the road smoothly transitions in a straight line ... a
+    continuation of the road"). z itself where the ground cannot be read. Pure."""
     g = np.asarray(ground_fn(xy), np.float64)
     inner = (s > DECK_MATE_END_M) & (s < L - DECK_MATE_END_M)
     if not np.isfinite(g[inner]).all():
         return z
-    u = s / L
-    curve = z[0] + (z[-1] - z[0]) * (3 * u**2 - 2 * u**3)
-    out = np.maximum(curve, np.where(inner, g + lift, -np.inf))
-    out = np.minimum.accumulate(out) if z[0] > z[-1] else np.maximum.accumulate(out[::-1])[::-1]
+    keep = np.flatnonzero(inner)
+    px = np.r_[s[0], s[keep], s[-1]]
+    py = np.r_[z[0], np.maximum(g[keep] + lift, -np.inf), z[-1]]
+    hull = []
+    for p in zip(px, py):                           # (Andrew's monotone chain, the upper half)
+        while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (p[1] - hull[-2][1])
+                                  - (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0])) >= 0:
+            hull.pop()
+        hull.append(p)
+    hx, hy = np.array([h[0] for h in hull]), np.array([h[1] for h in hull])
+    out = np.interp(s, hx, hy)
     out[0], out[-1] = z[0], z[-1]
     return out
 
