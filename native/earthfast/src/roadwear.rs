@@ -480,6 +480,26 @@ fn road_pieces(ctx: &Ctx, out: &mut Out, r: usize, ln: &Line, a: &[f64], tier: i
                 s += piece + rng.range(20.0, 160.0) * (1.25 - sev);
             }
         }
+        // edge breakup: a rural road's asphalt crumbles and cracks along its edge where lorries and tractors run the
+        // wheels off it (single-track and narrow roads most), on the worn roads; a strip either side, in runs
+        if !urban && cls >= 2 && !aisle {
+            for (side, stream) in [(1.0f64, 0x430u64), (-1.0, 0x431)] {
+                let mut rng = Rng::new(seed, stream);
+                let mut s = rng.range(0.0, 50.0);
+                while s < len {
+                    let c = condition(base, mapped, seed, s);
+                    let sev = ((0.55 - c) / 0.55).clamp(0.0, 1.0) * if drive < 5.5 { 1.0 } else { 0.7 };
+                    let piece = rng.range(8.0, 45.0) * (0.6 + sev);
+                    let w = rng.range(0.5, 1.1);
+                    let roll = rng.f();
+                    if sev > 0.0 && roll < 0.2 + 0.8 * sev && overlaps(&win, s, s + piece) {
+                        let d = doff + side * (drive / 2.0 - w / 2.0 - 0.1).max(0.0);
+                        emit_strip(ctx, out, r, ln.path(s, (s + piece).min(len), d), K_CRACKS, w, w * 4.0, true, 1.5);
+                    }
+                    s += piece + rng.range(15.0, 120.0) * (1.3 - sev);
+                }
+            }
+        }
         // crack lines: the paving joint along the middle of a two-way road; transverse cracks out of town
         if a[A_ONEWAY] < 0.5 && lanes >= 2 {
             let mut rng = Rng::new(seed, 0x500);
@@ -546,12 +566,34 @@ fn road_pieces(ctx: &Ctx, out: &mut Out, r: usize, ln: &Line, a: &[f64], tier: i
             let cell = rng.pick(4) as i64;
             let turn = rng.range(0.0, std::f64::consts::TAU);
             let roll = rng.f();
-            if c < 0.22 && roll < (0.22 - c) / 0.22 + 0.15 && overlaps(&win, s - 2.0, s + 2.0) {
+            // worn minor roads (condition below 0.5) get potholes too, the worst surfaces most (was: below 0.22 only)
+            if c < 0.5 && roll < (0.5 - c) / 0.5 * 0.7 + 0.1 && overlaps(&win, s - 2.0, s + 2.0) {
                 let (x, y, z, tx, ty) = ln.at(s);
                 let d = lane_c(k) + wheel;
                 emit_quad(ctx, out, r, (x - ty * d, y + tx * d, z), (tx, ty), turn, size, size, K_POTHOLE, cell);
             }
             s += rng.range(12.0, 70.0);
+        }
+        // edge potholes: small and often in pairs where the surface crumbles at the road's edge (water gets in there first)
+        let mut rng = Rng::new(seed, 0x810);
+        let mut s = rng.range(0.0, 60.0);
+        while s < len {
+            let c = condition(base, mapped, seed, s);
+            let side = if rng.f() < 0.5 { -1.0 } else { 1.0 };
+            let size = rng.range(0.3, 0.7);
+            let gap = rng.range(0.8, 2.2);
+            let pair = rng.f() < 0.4;
+            let cell = rng.pick(4) as i64;
+            let turn = rng.range(0.0, std::f64::consts::TAU);
+            let roll = rng.f();
+            if c < 0.45 && roll < (0.45 - c) / 0.45 * 0.6 + 0.05 && overlaps(&win, s - 3.0, s + 3.0) {
+                let d = doff + side * (drive / 2.0 - 0.35 - size / 2.0).max(0.0);
+                for i in 0..(if pair { 2 } else { 1 }) {
+                    let (x, y, z, tx, ty) = ln.at((s + gap * i as f64).min(len));
+                    emit_quad(ctx, out, r, (x - ty * d, y + tx * d, z), (tx, ty), turn, size, size, K_POTHOLE, cell);
+                }
+            }
+            s += rng.range(20.0, 90.0);
         }
     }
     if tier >= 2 && urban && (2..=CLS_MINOR).contains(&cls) {

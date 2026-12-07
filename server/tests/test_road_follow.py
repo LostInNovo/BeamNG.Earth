@@ -32,6 +32,15 @@ class FollowTest(unittest.TestCase):
             self.assertEqual(grading.profile_sigma(roads.Spec(4.0, "gravel", False, "track")),
                              grading.DIRT_SIGMA_MINOR_M)      # dirt roads as before
 
+    def test_follow_scale_shortens_the_smoothing_down_to_a_floor(self):
+        with mock.patch.object(grading, "FOLLOW_ON", True), mock.patch.object(grading, "FOLLOW_SCALE", 0.5):
+            self.assertEqual(grading.profile_sigma(spec("tertiary")), 3.0)
+            self.assertEqual(grading.profile_sigma(spec("residential")), grading.FOLLOW_MIN_M)     # 2 m -> the floor
+            self.assertEqual(grading.profile_median(spec("tertiary")), 4.0)
+            self.assertEqual(grading.profile_sigma(spec("trunk")), grading.SIGMA_MAJOR_M)          # majors untouched
+        with mock.patch.object(grading, "FOLLOW_ON", True), mock.patch.object(grading, "FOLLOW_SCALE", 1.0):
+            self.assertEqual(grading.profile_sigma(spec("tertiary")), 6.0)
+
     def test_median_shorter_below_trunk_roads_only(self):
         with mock.patch.object(grading, "FOLLOW_ON", False):
             self.assertEqual(grading.profile_median(spec("tertiary")), grading.MEDIAN_M)

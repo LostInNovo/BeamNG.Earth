@@ -98,6 +98,12 @@ FOLLOW_CLASS_SIGMA_M = {"primary": 12.0, "secondary": 9.0, "tertiary": 6.0, "unc
                         "residential": 4.0, "service": 4.0, "living_street": 4.0}
 FOLLOW_LINK_SIGMA_M = 8.0   # a slip road's (SIGMA_M otherwise)
 FOLLOW_MEDIAN_M = 8.0
+# BNE_FOLLOW_SCALE (the user, 2026-12-06: "make the elevation of roads more realistic, it's still not good enough"): the
+# follow-the-land smoothing lengths above times this (1: as listed; 0.6: a primary 7 m, a tertiary 3.6 m, a residential
+# street 2.4 m, the median 4.8 m), none under FOLLOW_MIN_M (the physics ground's 2 m lattice shows nothing shorter).
+# Only with BNE_ROAD_FOLLOW=on, and only worth it where the elevation is lidar (a coarse model's noise rides in).
+FOLLOW_SCALE = float(os.environ.get("BNE_FOLLOW_SCALE", "1.0"))
+FOLLOW_MIN_M = 2.5
 DIRT_MEDIAN_M = 10.0        # (tracks keep their small real bumps)
 RAIL_GRADE_ON = os.environ.get("BNE_RAIL_GRADE", "1") != "0"    # the ground laid to the railways' bed (railways.py)
 RAIL_TAG = "rail:"
@@ -318,10 +324,12 @@ GUARD_GRADE = {"motorway": 0.06, "trunk": 0.06, "primary": 0.09, "secondary": 0.
 GUARD_GRADE_OTHER = 0.30    # tracks, paths, anything else
 GUARD_LINK_BONUS = 0.02     # a slip road may be this much steeper than its class
 GUARD_MOUNTAIN_BONUS = 0.04  # a pass road
-GUARD_WINDOW = {"motorway": (50.0, 0.5), "trunk": (50.0, 0.5), "primary": (40.0, 0.75), "secondary": (40.0, 0.75),
-                "tertiary": (25.0, 1.0), "unclassified": (25.0, 1.0), "residential": (25.0, 1.0),
-                "living_street": (15.0, 1.5), "service": (15.0, 1.5)}
-GUARD_WINDOW_OTHER = (10.0, 2.0)
+# (the user, 2026-12-06: "random big dips and risers": the windows' heights tightened by about a third to a half, the
+# ceilings above untouched; a solved shape, GUARD_DESIGNED_M, is still left alone)
+GUARD_WINDOW = {"motorway": (50.0, 0.35), "trunk": (50.0, 0.35), "primary": (40.0, 0.5), "secondary": (40.0, 0.5),
+                "tertiary": (25.0, 0.6), "unclassified": (25.0, 0.6), "residential": (25.0, 0.6),
+                "living_street": (15.0, 0.9), "service": (15.0, 0.9)}
+GUARD_WINDOW_OTHER = (10.0, 1.2)
 GUARD_REACH_M = 3.0         # m past a road's edge an end still joins it (as JUNCTION_REACH_M)
 GUARD_DESIGNED_M = 0.3      # m from the natural height from which a point counts as a solved shape (a fill, a dip)
 JUNCTION_HOLD_PAD_M = 2.0   # m beyond the joined road's carriageway a side road keeps its height (_hold_junction_corridors)
@@ -1383,7 +1391,7 @@ def profile_median(spec):
     if spec.kind not in roadsmod.BUILT:
         return DIRT_MEDIAN_M
     if FOLLOW_ON and spec.cls not in ("motorway", "trunk"):
-        return min(MEDIAN_M, FOLLOW_MEDIAN_M)
+        return min(MEDIAN_M, max(FOLLOW_MIN_M, FOLLOW_MEDIAN_M * FOLLOW_SCALE))
     return MEDIAN_M
 
 
@@ -1401,7 +1409,8 @@ def profile_sigma(spec, coarse=False):
         return DIRT_SIGMA_MINOR_M        # a track keeps more of the ground's own shape
     link = getattr(spec, "link", False)
     if FOLLOW_ON and spec.cls not in ("motorway", "trunk"):
-        return FOLLOW_LINK_SIGMA_M if link else FOLLOW_CLASS_SIGMA_M.get(spec.cls, FOLLOW_CLASS_SIGMA_M["service"])
+        s = FOLLOW_LINK_SIGMA_M if link else FOLLOW_CLASS_SIGMA_M.get(spec.cls, FOLLOW_CLASS_SIGMA_M["service"])
+        return max(FOLLOW_MIN_M, s * FOLLOW_SCALE) if FOLLOW_SCALE != 1.0 else s
     if spec.cls in MAJOR_CLASSES and not link:
         return max(SIGMA_M, SIGMA_MAJOR_M)
     return max(SIGMA_M, CLASS_SIGMA_M.get(spec.cls, SIGMA_M)) if not link else SIGMA_M
@@ -1551,6 +1560,48 @@ def dirt_bumps(xy, spec, n, ext=(0, 0), step=PROFILE_STEP, gain=None):
     return np.pad(out, ext)
 
 
+# Real potholes in a worn paved minor road (BNE_ROAD_POTHOLES, off by default; 1 = as below): the road's profile gets a
+# few small bowls, so the tyres drop into them (the decals of roadwear.rs only paint them). The profile is along the road
+# and the physics ground has a 2 m lattice, so a bowl is at least ~1.6 m long and crosses the whole carriageway: a sunken
+# patch 3-6 cm deep, not a 30 cm hole with edges. Seeded from the road's position (the dirt profile's DirtNoise: the same
+# bits on every platform), nothing at a junction (dirt_taper) or on a bridge, none on the main classes.
+ROAD_POTHOLES = float(os.environ.get("BNE_ROAD_POTHOLES", "0"))
+# Per class, the share of POTHOLE_EVERY_M's density: minor roads are the worst kept, motorways the best (the user,
+# 2026-12-06: "real potholes on all types of roads"). A class missing here (a track, a path) is a dirt road's: dirt_bumps.
+POTHOLE_CLASSES = {"motorway": 0.15, "trunk": 0.25, "primary": 0.4, "secondary": 0.6, "tertiary": 1.0,
+                   "unclassified": 1.2, "residential": 1.0, "service": 0.8, "living_street": 0.8}
+POTHOLE_EVERY_M = 60.0           # m of road per bowl, on average, at strength 1
+POTHOLE_W_M = (1.6, 3.2)         # a bowl's length along the road
+POTHOLE_D_M = (0.03, 0.06)       # its depth
+
+
+def road_potholes(xy, spec, n, ext=(0, 0), step=PROFILE_STEP):
+    """Bowls in a paved minor road's profile, one value per profile sample (as dirt_bumps; None where there are none)."""
+    if ROAD_POTHOLES <= 0.0 or spec.kind not in roadsmod.BUILT or spec.cls not in POTHOLE_CLASSES \
+            or getattr(spec, "bridge", False) or getattr(spec, "tunnel", False) or getattr(spec, "link", False):
+        return None
+    xy = np.asarray(xy, np.float64)[:, :2]
+    n_core = n - ext[0] - ext[1]
+    if len(xy) < 2 or n_core <= 0:
+        return None
+    s_ = np.arange(n_core, dtype=np.float64) * float(step)
+    length = float(s_[-1])
+    if length < 30.0:
+        return None
+    seed = (int(round(float(xy[0, 0]) * 5.0)) * 6271 + int(round(float(xy[0, 1]) * 5.0)) * 92821 + 17) & 0x7FFFFFFF
+    rng = _dirt_noise(seed)
+    out = np.zeros(n_core)
+    share = POTHOLE_CLASSES[spec.cls]
+    for _ in range(rng.poisson(max(0.05, length / POTHOLE_EVERY_M * ROAD_POTHOLES * share))):
+        c, w = rng.uniform(0.0, length), rng.uniform(*POTHOLE_W_M)
+        d = rng.uniform(*POTHOLE_D_M)
+        i0, i1 = max(0, int((c - 1.5 * w) / step)), min(n_core, int((c + 1.5 * w) / step) + 2)
+        if i1 > i0:
+            out[i0:i1] -= d * dnp.exp(-dnp.sq((s_[i0:i1] - c) / (0.45 * w)))
+    out = np.maximum(out, -0.08) * dirt_taper(s_, length)
+    return np.pad(out, ext) if np.any(out) else None
+
+
 def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_xy=None, bank_ext=None, banked=True,
           coarse=False, bank_abut=None, rough=None):
     """ext: (before, after), samples of z past the part's ends (plan_roads): smoothed with it, then dropped. step: m
@@ -1563,6 +1614,8 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
         zs = crest_keep(med, zs, step)
     zs = zs[ext[0]:len(z) - ext[1]]
     bumps = dirt_bumps(xy, spec, len(z), ext, step, rough)
+    if bumps is None:
+        bumps = road_potholes(xy, spec, len(z), ext, step)      # (BNE_ROAD_POTHOLES: a worn paved road's bowls)
     if bumps is not None:                       # (not smoothed again: a pothole's edge is sharp, that is the point)
         damage = bumps[ext[0]:len(z) - ext[1]].copy()
         cap = DIRT_STEP_MAX_M
@@ -1577,7 +1630,7 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
             import fast
             fast.require(157, "dirt_step_clamp")
             damage = np.asarray(fast._ef.dirt_step_clamp(np.ascontiguousarray(damage, np.float64), float(cap)))
-        if rough is not None and len(zs) > 2:
+        if rough is not None and len(zs) > 2 and not built:
             # (BNE_UNPAVED: the damage on the road's own profile as it is drawn without it, the VERTEX_STEP vertices
             # joined linearly; every PROFILE_STEP sample kept below would otherwise also bring back the elevation
             # data's own 2 m detail the thinning smooths: rides measured 20-25 cm dips that were not damage at all)
@@ -1587,11 +1640,11 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
         zs = zs + damage
     # thin to VERTEX_STEP (the profile stays smooth between: linear in the grading pass); a minor dirt road keeps
     # every sample, or its potholes would be smoothed away by the linear stretches between the vertices
-    minor_dirt = bumps is not None and spec.cls not in DIRT_SOFT_CLASSES
+    minor_dirt = bumps is not None and (spec.cls not in DIRT_SOFT_CLASSES or built)   # (built: road_potholes' bowls)
     vstep = DIRT_VERTEX_STEP if minor_dirt else VERTEX_STEP
     every = max(1, int(round(vstep / PROFILE_STEP)))
     keep = np.r_[np.arange(0, len(xy) - 1, every), len(xy) - 1]
-    if rough is not None and bumps is not None and minor_dirt:
+    if rough is not None and bumps is not None and minor_dirt and not built:
         # (BNE_UNPAVED: the VERTEX_STEP vertices, and every sample only where there is damage: the junctions' tapered
         # ends keep the drawn road's own vertices, so their flat cores and ramps stay where they were)
         every4 = max(1, int(round(VERTEX_STEP / PROFILE_STEP)))

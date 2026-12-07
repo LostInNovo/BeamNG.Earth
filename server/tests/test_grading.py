@@ -55,6 +55,41 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(np.allclose(grading.smooth_profile(short, 2.0, 12.0), short, atol=1e-9))
 
 
+class RoadPotholeTest(unittest.TestCase):
+    """road_potholes (BNE_ROAD_POTHOLES): bowls in a worn paved minor road's profile."""
+    xy = np.c_[np.arange(0, 800, 2.0), np.zeros(400)]
+
+    def spec(self, kind="paved", cls="tertiary"):
+        return types.SimpleNamespace(kind=kind, cls=cls)
+
+    def test_bowls_are_below_the_road_and_deterministic(self):
+        with unittest.mock.patch.object(grading, "ROAD_POTHOLES", 1.0):
+            a = grading.road_potholes(self.xy, self.spec(), 400, (0, 0), 2.0)
+            b = grading.road_potholes(self.xy, self.spec(), 400, (0, 0), 2.0)
+        self.assertIsNotNone(a)
+        np.testing.assert_array_equal(a, b)
+        self.assertLessEqual(float(a.max()), 0.0)
+        self.assertLess(float(a.min()), -0.02)
+        self.assertGreaterEqual(float(a.min()), -0.08)
+        self.assertEqual(float(a[0]), 0.0)      # nothing at a junction
+
+    def test_every_paved_class_gets_bowls_but_fewer_on_main_roads(self):
+        long_xy = np.c_[np.arange(0, 6000, 2.0), np.zeros(3000)]
+        count = {}
+        with unittest.mock.patch.object(grading, "ROAD_POTHOLES", 1.0):
+            for cls in grading.POTHOLE_CLASSES:
+                a = grading.road_potholes(long_xy, self.spec(cls=cls), 3000, (0, 0), 2.0)
+                count[cls] = 0 if a is None else int((np.diff((a < -0.01).astype(int)) == 1).sum())
+        self.assertTrue(all(v > 0 for v in count.values()), count)
+        self.assertGreater(count["unclassified"], count["motorway"])
+
+    def test_dirt_and_tracks_get_none(self):
+        with unittest.mock.patch.object(grading, "ROAD_POTHOLES", 1.0):
+            self.assertIsNone(grading.road_potholes(self.xy, self.spec(kind="dirt"), 400, (0, 0), 2.0))
+            self.assertIsNone(grading.road_potholes(self.xy, self.spec(cls="track"), 400, (0, 0), 2.0))
+        self.assertIsNone(grading.road_potholes(self.xy, self.spec(), 400, (0, 0), 2.0))   # off by default
+
+
 class BankTest(unittest.TestCase):
     """A motorway's curve leans into its turn (grading.bank, grade_points): its inside lower, a straight level."""
 
