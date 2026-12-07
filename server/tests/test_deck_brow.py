@@ -75,6 +75,9 @@ class BrowTest(unittest.TestCase):
         line = deck(12, 24.0)
         z = -4.5 + 4.4 * line[:, 0] / 24.0
         np.testing.assert_array_equal(roads.brow_deck(line, z, ground(0.09), 0.05), z)
+        sag = z - 0.4 * np.sin(np.pi * line[:, 0] / 24.0)                 # the measured deck steepened to a brow: 0.4 m under its line
+        got = roads.brow_deck(line, sag, ground(0.09), 0.05)
+        np.testing.assert_allclose(got, np.maximum(sag, z), atol=1e-9)
 
 
 if __name__ == "__main__":
